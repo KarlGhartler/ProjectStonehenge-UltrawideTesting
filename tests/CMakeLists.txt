@@ -18,6 +18,7 @@ add_executable(ac04_tests
     test_port_menu.cpp
     test_pipeline_cache.cpp
     test_settings.cpp
+    test_trackir.cpp
     test_sha1.cpp
     test_skeleton.cpp
     test_pc_texts.cpp

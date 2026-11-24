@@ -139,4 +139,20 @@ struct RenderMarks {
 
 RenderMarks& Render();
 
+// TrackIR head tracking (port feature, settings input.trackir): player 1's head pose, set by the
+// host before each tick from NaturalPoint's NPClient (platform/trackir.h). UpdateViewCameras turns
+// the player views (HUD-only, cockpit and external) by it after the camera solve, as a local
+// rotation of the camera's Euler angles through func_00102EF0 (the composition the game uses for its
+// own look-around at V+0x80), so the matrices, culling, sky and sun all follow the head. The flight
+// model, the aircraft and the game's own camera state are not changed. Never active in validation
+// runs, so their guest RAM stays comparable with PCSX2.
+struct HeadTracking {
+    bool active = false;
+    float pitch = 0.0f;  // radians, + = look up
+    float yaw = 0.0f;    // radians, + = look right
+    float roll = 0.0f;   // radians, + = tilt right
+};
+
+HeadTracking& Head();
+
 }  // namespace ac04::port

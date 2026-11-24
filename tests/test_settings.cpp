@@ -31,6 +31,39 @@ TEST_CASE("settings: defaults") {
     CHECK(s.debug.overlay_toggle == "\\");
     CHECK(s.input.modern_controls[0]);
     CHECK(s.input.modern_controls[1]);
+    CHECK(s.input.trackir);
+    CHECK_FALSE(s.input.trackir_roll);
+    CHECK_FALSE(s.input.trackir_invert_yaw);
+    CHECK_FALSE(s.input.trackir_invert_pitch);
+}
+
+TEST_CASE("settings: TrackIR keys") {
+    // A version 2 file without them (written before head tracking) still loads, with the defaults.
+    SettingsStore store;
+    std::vector<std::string> warnings;
+    CHECK(store.LoadFromText(R"({"version":2,"input":{"modern_controls":[true,true]}})", warnings));
+    CHECK(warnings.empty());
+    CHECK(store.Get().input.trackir);
+    CHECK(store.LoadFromText(R"({"version":2,"input":{"trackir":false,"trackir_roll":true,
+        "trackir_invert_yaw":true,"trackir_invert_pitch":true}})",
+                             warnings));
+    CHECK(warnings.empty());
+    CHECK_FALSE(store.Get().input.trackir);
+    CHECK(store.Get().input.trackir_roll);
+    CHECK(store.Get().input.trackir_invert_yaw);
+    CHECK(store.Get().input.trackir_invert_pitch);
+    CHECK_FALSE(store.LoadFromText(R"({"input":{"trackir":"on"}})", warnings));
+    SettingsStore again;
+    Settings s = again.Get();
+    s.input.trackir = false;
+    s.input.trackir_invert_pitch = true;
+    again.Replace(s);
+    SettingsStore back;
+    warnings.clear();
+    CHECK(back.LoadFromText(again.ToText(), warnings));
+    CHECK(warnings.empty());
+    CHECK_FALSE(back.Get().input.trackir);
+    CHECK(back.Get().input.trackir_invert_pitch);
 }
 
 TEST_CASE("settings: defaults follow the display") {

@@ -48,6 +48,7 @@
 #include "platform/render/renderer.h"
 #include "platform/settings.h"
 #include "platform/system_info.h"
+#include "platform/trackir.h"
 #include "platform/window.h"
 #include "sce/hw_registers.h"
 #include "sce/runtime.h"
@@ -537,6 +538,17 @@ int Run(int argc, char** argv) {
         m.details = {{"Reason", error}, {"Session log", PathToUtf8(log::FilePath())}};
         ShowErrorBox(std::string(kAppTitle) + " - Error", m);
         return 1;
+    }
+
+    // TrackIR head tracking (settings input.trackir, platform/trackir.h): NPClient is loaded once
+    // at startup when the setting is on, never in validation runs. F3 turns it off and on, F1
+    // recentres (not saved).
+    TrackIr trackir;
+    bool head_tracking_on = true;
+    if (settings.Get().input.trackir && !validation_run) {
+        void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window.Handle()),
+                                            SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        trackir.Start(hwnd);
     }
 
     render::Renderer renderer;
@@ -1108,11 +1120,19 @@ int Run(int argc, char** argv) {
                 case SDL_EVENT_WINDOW_RESTORED:
                     window_resized = true;
                     break;
-#if AC04_DEV_BUILD
                 case SDL_EVENT_KEY_DOWN:
+#if AC04_DEV_BUILD
                     if (event.key.key == SDLK_F8 && !event.key.repeat) take_screenshot = true;
-                    break;
 #endif
+                    // TrackIR (only when NPClient was loaded): F1 recentre, F3 head tracking off/on.
+                    if (trackir.Loaded() && !event.key.repeat && !overlay.WantsKeyboard()) {
+                        if (event.key.key == SDLK_F1) trackir.Recenter();
+                        if (event.key.key == SDLK_F3) {
+                            head_tracking_on = !head_tracking_on;
+                            AC04_LOG_INFO("trackir", "head tracking %s (F3)", head_tracking_on ? "on" : "off");
+                        }
+                    }
+                    break;
                 case SDL_EVENT_WINDOW_FOCUS_GAINED:
                     audio.OnFocusChanged(true);
                     break;
@@ -1223,6 +1243,22 @@ int Run(int argc, char** argv) {
                 const auto& pr = settings.Get().presentation;
                 port::SetDisplayOptions(wide, flight && pr.ultrawide && !validation_run, window_w, window_h,
                                         pr.ultrawide_4x3_fov);
+            }
+            {
+                // TrackIR head pose for this tick (port_hooks.h HeadTracking), once per tick so the
+                // smoothing does not depend on the frame rate.
+                port::HeadTracking& head = port::Head();
+                head = {};
+                if (trackir.Loaded()) {
+                    const InputSettings& in = settings.Get().input;
+                    trackir.Poll({in.trackir_roll, in.trackir_invert_yaw, in.trackir_invert_pitch});
+                    if (in.trackir && head_tracking_on && trackir.Live()) {
+                        head.active = true;
+                        head.pitch = trackir.Pose().pitch;
+                        head.yaw = trackir.Pose().yaw;
+                        head.roll = trackir.Pose().roll;
+                    }
+                }
             }
             g_feed->Latch(game.VBlankCount() + 1);
             port::Input().in_flight = {};  // set again by the game while it reads the flight controls

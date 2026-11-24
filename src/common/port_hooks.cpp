@@ -30,6 +30,11 @@ DisplayOptions& Display() {
     return options;
 }
 
+HeadTracking& Head() {
+    static HeadTracking head;
+    return head;
+}
+
 void SetDisplayOptions(bool wide, bool ultrawide, int window_width, int window_height, bool keep_4x3_fov) {
     DisplayOptions& o = Display();
     o.aspect_w = wide ? 16 : 4;

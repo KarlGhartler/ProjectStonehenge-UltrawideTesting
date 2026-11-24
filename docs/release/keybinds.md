@@ -28,6 +28,21 @@ The layout follows ACE COMBAT 7 on the PC.
 - The mouse steers only while you are flying. In menus and while paused it works as a normal pointer.
 - The mouse side buttons (back and forward) do nothing until you give them a job (see the end of this page).
 
+### TrackIR head tracking
+
+Works with TrackIR 5, or opentrack with the output "freetrack 2.0 enhanced". Start the tracker
+before the game. Your head turns the view in the cockpit, HUD-only and outside views while you fly.
+
+| What it does | Key |
+|---|---|
+| Recenter (look straight ahead and press) | F1 |
+| Head tracking off / on | F3 |
+
+- Settings in `settings.json` (`input` part): `trackir` (on or off), `trackir_roll` (head tilt,
+  off by default), `trackir_invert_yaw` and `trackir_invert_pitch` (flip a direction that turns the
+  wrong way).
+- Without TrackIR or opentrack the game plays as normal.
+
 ### Menus
 
 | What it does | Key |

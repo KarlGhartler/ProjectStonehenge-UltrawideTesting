@@ -122,7 +122,8 @@ private:
 };
 
 bool operator==(const InputSettings& a, const InputSettings& b) {
-    return a.modern_controls == b.modern_controls;
+    return a.modern_controls == b.modern_controls && a.trackir == b.trackir && a.trackir_roll == b.trackir_roll &&
+           a.trackir_invert_yaw == b.trackir_invert_yaw && a.trackir_invert_pitch == b.trackir_invert_pitch;
 }
 
 }  // namespace
@@ -238,7 +239,12 @@ bool SettingsStore::LoadFromText(const std::string& text, std::vector<std::strin
     if (const json* p = r.Section("audio", {"on_focus_loss"})) {
         r.Enum(p, "audio", "on_focus_loss", kFocusLoss, s.audio.on_focus_loss);
     }
-    if (const json* p = r.Section("input", {"modern_controls"})) {
+    if (const json* p = r.Section("input", {"modern_controls", "trackir", "trackir_roll", "trackir_invert_yaw",
+                                            "trackir_invert_pitch"})) {
+        r.Bool(p, "input", "trackir", s.input.trackir);
+        r.Bool(p, "input", "trackir_roll", s.input.trackir_roll);
+        r.Bool(p, "input", "trackir_invert_yaw", s.input.trackir_invert_yaw);
+        r.Bool(p, "input", "trackir_invert_pitch", s.input.trackir_invert_pitch);
         auto mc = p->find("modern_controls");
         if (mc != p->end()) {
             if (mc->is_array() && mc->size() == 2 && (*mc)[0].is_boolean() && (*mc)[1].is_boolean()) {
@@ -287,6 +293,10 @@ std::string SettingsStore::ToText() const {
     root["audio"]["on_focus_loss"] = ToString(s.audio.on_focus_loss);
     auto& in = root["input"];
     in["modern_controls"] = json::array({s.input.modern_controls[0], s.input.modern_controls[1]});
+    in["trackir"] = s.input.trackir;
+    in["trackir_roll"] = s.input.trackir_roll;
+    in["trackir_invert_yaw"] = s.input.trackir_invert_yaw;
+    in["trackir_invert_pitch"] = s.input.trackir_invert_pitch;
     auto& d = root["debug"];
     d["overlay_enabled"] = s.debug.overlay_enabled;
     d["overlay_toggle"] = s.debug.overlay_toggle;

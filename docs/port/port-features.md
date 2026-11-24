@@ -56,6 +56,9 @@ The GRAPHICS page's DEFAULT button sets these values too.
 | `paths.iso` | disc image path | empty |
 | `audio.on_focus_loss` | `keep_playing`, `mute` | `keep_playing` |
 | `input.modern_controls` | `[player 1, player 2]`, `true` / `false`: the Modern variant of the game's CONTROL TYPE (L1 / L2 and R1 / R2 swapped; set on CONTROLLER SETUP, §4) | `[true, true]` |
+| `input.trackir` | `true`, `false`: TrackIR head tracking through NaturalPoint's NPClient (§11); nothing happens when no tracker is installed or running | `true` |
+| `input.trackir_roll` | `true`, `false`: head tilt rolls the view (§11) | `false` |
+| `input.trackir_invert_yaw` / `input.trackir_invert_pitch` | `true`, `false`: flip an axis that turns the wrong way (§11) | `false` / `false` |
 | `debug.overlay_enabled` | `true`, `false` | `true` in development builds, `false` in release |
 | `debug.overlay_toggle` | a typed character, or `key:<SDL key name>` | `\` |
 | `debug.fps_overlay` | `true`, `false`: the frame-rate overlay (§7) | `false` |
@@ -400,3 +403,12 @@ The save, load and format messages are reworded just enough for a computer (User
 - Done in guest memory right after a page's messages are indexed: a message that gets shorter is changed in place, a longer one is written into the port menu area (§5, slots 22-31) and its message table entry points there; the disc data is not changed. Messages use the game's glyph codes (`../subsystems/sound.md` "Text engine").
 - Not changed: the hard disk drive texts ("(for PlayStation 2)", "Do not turn power off"), unreachable in the release.
 - Not applied in validation runs, the rule of §9 (the startup log line "QUIT GAME in the main menu and save texts for a computer: on / off").
+
+## 11. TrackIR head tracking (branch ultrawide-trackir, 2026-11-24)
+
+- Source: `platform/trackir.{h,cpp}` (host), `common/port_hooks.h` `HeadTracking`, `game/view_camera.cpp` `UpdateViewCameras` / `ApplyHeadTracking`.
+- Tracker: NaturalPoint NPClient, found as the Ace Combat 5 recomp's TrackIR mod finds it (`HKCU\Software\NaturalPoint\NATURALPOINT\NPClient Location`, value `Path`, `NPClient64.dll`); TrackIR 5, or opentrack with the "freetrack 2.0 enhanced" output. Profile id 1002 (as that mod). Nothing is bundled; no tracker = no change. Loaded once at startup when `input.trackir` is on; never in validation runs.
+- Pose: polled once per game tick; soft 4-degree deadzone on yaw and pitch, 35 % smoothing, roll off unless `input.trackir_roll` (the AC5 mod's v1.5 defaults). NPClient yaw + = left, pitch + = up, roll + = left (opentrack `fttypes.h`) are turned into the game camera's yaw + = right, pitch + = up, roll + = right; `input.trackir_invert_yaw` / `_pitch` flip them.
+- Camera: in the player-view branch of `UpdateViewCameras` (HUD-only, cockpit and external views of player 1), after the solve and the zoom ray and before `UpdateCameraMatrices`, the head angles are composed with the camera angles C+0x10 of C0 (V+0xB0) and C1 (V+0x270) through `func_00102EF0` (R(camera) * R(head), as the game adds its own look-around offset V+0x80). The view, screen and clip matrices, culling, the sky dome and sun (built from C+0x10) all follow; the eye position, flight model and the game's own camera state are untouched (the solve rebuilds the angles from V+0x20 / V+0x80 every tick). Death, mission-end, carrier, projectile-follow, replay and sequence cameras are not turned. Hor+ ultrawide is unchanged (projection width only).
+- Keys: F1 recentre, F3 head tracking off / on (not saved); only when NPClient was loaded and the debug overlay does not have the keyboard.
+- No GRAPHICS page row: the page's eight rows already fill its frame and port menu slots (§3).

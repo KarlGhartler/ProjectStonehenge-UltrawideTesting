@@ -67,6 +67,13 @@ struct InputSettings {
     // Per player: the Modern variant of the game's CONTROL TYPE (L1/L2 and R1/R2 swapped before
     // the game reads the pad; the save data keeps the Classic type). Default on for both players.
     std::array<bool, 2> modern_controls{true, true};
+    // TrackIR head tracking (NaturalPoint NPClient: TrackIR 5, or opentrack with the "freetrack 2.0
+    // enhanced" output). On by default: with no tracker installed or running nothing happens.
+    // F3 toggles it and F1 recentres it while playing (not saved).
+    bool trackir = true;
+    bool trackir_roll = false;          // head tilt rolls the view (off, as the AC5 mod since v1.5)
+    bool trackir_invert_yaw = false;    // flip left/right if the view turns the wrong way
+    bool trackir_invert_pitch = false;  // flip up/down if the view turns the wrong way
 };
 
 struct DebugSettings {

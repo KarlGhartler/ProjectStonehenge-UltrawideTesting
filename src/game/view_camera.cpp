@@ -22,6 +22,24 @@ void ZeroQword(u32 dst) {
 
 u32 FollowState(s32 n) { return GRef<u32>(0x00410680 + 4 * static_cast<u32>(n)); }
 
+// port: TrackIR head tracking (common/port_hooks.h HeadTracking). The head pose is a rotation in the
+// camera's own frame, composed after the solved angles as the game composes its look-around
+// offsets (func_00102EF0: angles of R(camera) * R(head), the head applied first), for the camera
+// C0 and its copy C1 (same angles, position at the origin). Only rotation: the eye stays where the
+// solve put it.
+void ApplyHeadTracking(u32 c0, u32 c1) {
+    const port::HeadTracking& h = port::Head();
+    if (!h.active || (h.pitch == 0.0f && h.yaw == 0.0f && h.roll == 0.0f)) return;
+    guest::GuestFrame frame(0x10);
+    const u32 head = frame.Address();
+    GRef<f32>(head + 0) = h.pitch;
+    GRef<f32>(head + 4) = h.yaw;
+    GRef<f32>(head + 8) = h.roll;
+    GRef<f32>(head + 12) = 0.0f;
+    func_00102EF0(c0 + 0x10, c0 + 0x10, head);
+    func_00102EF0(c1 + 0x10, c1 + 0x10, head);
+}
+
 }  // namespace
 
 // EE: 0x00102838
@@ -395,6 +413,7 @@ void UpdateViewCameras() {
         const u32 v = g_FlightScene() + p * 0x440;
         const u32 c0 = v + 0xB0, c1 = v + 0x270;
         f32 z0 = GRef<f32>(0x0040DAB4);
+        bool player_view = false;  // port: head tracking turns only the player's own views
         auto set_zoom = [&](f32 z) {
             GRef<f32>(c0 + 0x168) = z;
             GRef<f32>(c1 + 0x168) = z;
@@ -501,6 +520,7 @@ void UpdateViewCameras() {
             for (u32 o = 0; o < 16; o += 4) GRef<u32>(v + 0x40 + o) = 0;
         } else {
             // Player views: s8 P+0x149 = 0 HUD only, 1 cockpit, 2 external.
+            player_view = true;
             func_0010D5E8(v, 0);
             func_0010D5F0(v, u, u + 0x10);
             const s8 view = GRef<s8>(pl + 0x149);
@@ -563,6 +583,8 @@ void UpdateViewCameras() {
         const f32 k = (GRef<u8>(v + 7) & 3) == 2 ? GRef<f32>(0x0040DAD8) : GRef<f32>(0x0040DAD4);
         GRef<f32>(c1 + 0x16C) = GRef<f32>(c1 + 0x168) * k;
         GRef<f32>(c0 + 0x16C) = GRef<f32>(c0 + 0x168) * k;
+        // port: TrackIR head tracking, player 1 only (split screen has no head tracker per player).
+        if (player_view && p == 0) ApplyHeadTracking(c0, c1);
         UpdateCameraMatrices(c1);
         UpdateCameraMatrices(c0);
     }

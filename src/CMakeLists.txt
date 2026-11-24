@@ -48,6 +48,7 @@ add_library(ac04_platform STATIC
     platform/controls_file.cpp
     platform/debug/overlay.cpp
     platform/input.cpp
+    platform/trackir.cpp
     platform/window.cpp
     platform/render/gs/gs_vulkan.cpp
     platform/render/gs/gs_antialias.cpp
@@ -60,7 +61,7 @@ add_library(ac04_platform STATIC
     platform/render/vk_context.cpp
     platform/render/vma_impl.cpp)
 target_link_libraries(ac04_platform PUBLIC ac04_core SDL3::SDL3-static ac04_volk ac04_vma ac04_imgui)
-target_link_libraries(ac04_platform PRIVATE ac04_smaa_textures)
+target_link_libraries(ac04_platform PRIVATE ac04_smaa_textures advapi32)
 ac04_add_shaders(ac04_platform
     "${CMAKE_SOURCE_DIR}/shaders/output.vert"
     "${CMAKE_SOURCE_DIR}/shaders/output.frag"
