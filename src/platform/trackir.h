@@ -43,7 +43,9 @@ public:
     TrackIr& operator=(const TrackIr&) = delete;
 
     // Loads NPClient64.dll and registers the window. False (logged) when no tracker software is
-    // installed or the DLL cannot be used; Poll then does nothing.
+    // installed or the DLL cannot be used; Poll then does nothing. When the tracker software is not
+    // running yet (registration refused), Poll registers again every 2 seconds, so TrackIR can also
+    // be started after the game.
     bool Start(void* hwnd);
     void Stop();
     // Once per game tick: reads the newest pose and updates the shaped, smoothed one.
@@ -57,7 +59,12 @@ public:
     const HeadPose& Pose() const { return pose_; }
 
 private:
+    // NP_RegisterWindowHandle .. NP_StartDataTransmission; true when the window was accepted (0).
+    bool Register(bool log_result);
+
     void* dll_ = nullptr;
+    void* hwnd_ = nullptr;
+    bool registered_ = false;
     bool started_ = false, data_seen_ = false, stale_logged_ = false, range_logged_ = false;
     uint16_t last_frame_ = 0;
     uint32_t polls_ = 0, last_new_ = 0;

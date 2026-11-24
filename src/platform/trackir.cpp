@@ -131,16 +131,27 @@ bool TrackIr::Start(void* hwnd) {
     fn_recenter_ = reinterpret_cast<void*>(Proc<NpVoid>(m, "NP_ReCenter"));
     unsigned short ver = 0;
     if (auto q = Proc<NpQueryVersion>(m, "NP_QueryVersion")) q(&ver);
+    AC04_LOG_INFO("trackir", "NPClient found: %s (version %u.%02u)", Narrow(file).c_str(), ver >> 8, ver & 0xFF);
+    hwnd_ = hwnd;
+    started_ = true;
+    if (!Register(true))
+        AC04_LOG_INFO("trackir", "the tracker software is not ready (start TrackIR or opentrack); trying again every 2 s");
+    return true;
+}
+
+bool TrackIr::Register(bool log_result) {
+    HMODULE m = static_cast<HMODULE>(dll_);
     int r1 = 0, r2 = 0, r3 = 0;
-    if (auto f = Proc<NpRegisterWindow>(m, "NP_RegisterWindowHandle")) r1 = f(static_cast<HWND>(hwnd));
+    if (auto f = Proc<NpRegisterWindow>(m, "NP_RegisterWindowHandle")) r1 = f(static_cast<HWND>(hwnd_));
     if (auto f = Proc<NpUShort>(m, "NP_RequestData")) r2 = f(1 | 2 | 4 | 16 | 32 | 64);  // roll pitch yaw x y z
     if (auto f = Proc<NpUShort>(m, "NP_RegisterProgramProfileID")) r3 = f(kProfileId);
     if (auto f = Proc<NpVoid>(m, "NP_StopCursor")) f();
     if (auto f = Proc<NpVoid>(m, "NP_StartDataTransmission")) f();
-    started_ = true;
-    AC04_LOG_INFO("trackir", "NPClient found: %s (version %u.%02u); registered (window %d, request %d, profile %u -> %d)",
-                  Narrow(file).c_str(), ver >> 8, ver & 0xFF, r1, r2, kProfileId, r3);
-    return true;
+    registered_ = r1 == 0;
+    if (log_result || registered_)
+        AC04_LOG_INFO("trackir", "registration: window %d, request %d, profile %u -> %d%s", r1, r2, kProfileId, r3,
+                      registered_ ? " (ok)" : "");
+    return registered_;
 }
 
 void TrackIr::Stop() {
@@ -158,6 +169,10 @@ void TrackIr::Stop() {
 void TrackIr::Poll(const TrackIrOptions& options) {
     if (!dll_ || !fn_get_) return;
     ++polls_;
+    if (!registered_ && polls_ % 120u == 0u && fn_unregister_) {
+        reinterpret_cast<NpVoid>(fn_unregister_)();
+        Register(false);
+    }
     NpData d{};
     if (reinterpret_cast<NpGetData>(fn_get_)(&d) != 0) return;
     if (d.frame != last_frame_) {
