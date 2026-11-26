@@ -25,6 +25,7 @@
 #include "common/port_hooks.h"
 #include "common/guest_stack.h"
 #include "game/game.h"
+#include "game/telemetry_sample.h"
 #include "platform/audio.h"
 #include "platform/command_line.h"
 #include "platform/controls_file.h"
@@ -48,6 +49,7 @@
 #include "platform/render/renderer.h"
 #include "platform/settings.h"
 #include "platform/system_info.h"
+#include "platform/telemetry.h"
 #include "platform/trackir.h"
 #include "platform/window.h"
 #include "sce/hw_registers.h"
@@ -550,6 +552,35 @@ int Run(int argc, char** argv) {
                                             SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
         trackir.Start(hwnd);
     }
+
+    // Telemetry over UDP (platform/telemetry.h, docs/port/telemetry.md): optional telemetry.ini in
+    // the user data folder (never written by the port); on by default, never in validation runs.
+    TelemetryConfig telemetry_cfg;
+    TelemetrySender telemetry_json, telemetry_simshaker;
+    TelemetryProcessor telemetry_proc;
+    bool telemetry_simshaker_live = false;
+    if (!validation_run) {
+        std::vector<std::string> tw;
+        const bool found = LoadTelemetryConfig(paths.user_data / "telemetry.ini", telemetry_cfg, &tw);
+        for (const auto& w : tw) AC04_LOG_WARN("telemetry", "%s", w.c_str());
+        telemetry_proc.SetPulseMs(telemetry_cfg.pulse_ms);
+        if (telemetry_cfg.enabled) {
+            std::string terr;
+            if (telemetry_json.Open(telemetry_cfg.host, telemetry_cfg.port, terr))
+                AC04_LOG_INFO("telemetry", "JSON telemetry to %s:%u (%s)", telemetry_cfg.host.c_str(),
+                              static_cast<unsigned>(telemetry_cfg.port), found ? "telemetry.ini" : "defaults");
+            else
+                AC04_LOG_WARN("telemetry", "JSON telemetry off: %s", terr.c_str());
+            if (telemetry_cfg.simshaker) {
+                if (telemetry_simshaker.Open(telemetry_cfg.simshaker_host, telemetry_cfg.simshaker_port, terr))
+                    AC04_LOG_INFO("telemetry", "SimShaker feed to %s:%u", telemetry_cfg.simshaker_host.c_str(),
+                                  static_cast<unsigned>(telemetry_cfg.simshaker_port));
+                else
+                    AC04_LOG_WARN("telemetry", "SimShaker feed off: %s", terr.c_str());
+            }
+        }
+    }
+    const auto telemetry_start = std::chrono::steady_clock::now();
 
     render::Renderer renderer;
     renderer.SetGpuProfile(cl.options.gpu_profile);
@@ -1281,6 +1312,24 @@ int Run(int argc, char** argv) {
                 break;
             }
             apply_menu_requests();
+            if (telemetry_json.IsOpen() || telemetry_simshaker.IsOpen()) {
+                // Player 1's state after the tick; the game thread is parked, guest RAM is stable.
+                port::TelemetrySample ts;
+                game::SampleTelemetry(0, ts);
+                const auto& motors = sce::Host().pad_motors[0];
+                const TelemetryFrame tf = telemetry_proc.Update(ts, port::Telemetry(), 0, motors[0], motors[1]);
+                if (telemetry_json.IsOpen()) telemetry_json.Send(FormatTelemetryJson(tf));
+                if (telemetry_simshaker.IsOpen()) {
+                    // SimShaker.lua's protocol: "Go flight." on start, data 15 times a second,
+                    // "Good luck, pilot." on stop.
+                    if (tf.running && !telemetry_simshaker_live) telemetry_simshaker.Send("Go flight.");
+                    if (!tf.running && telemetry_simshaker_live) telemetry_simshaker.Send("Good luck, pilot.");
+                    telemetry_simshaker_live = tf.running;
+                    if (tf.running && (tf.seq & 3u) == 0)
+                        telemetry_simshaker.Send(FormatSimShakerJson(
+                            tf, std::chrono::duration<double>(std::chrono::steady_clock::now() - telemetry_start).count()));
+                }
+            }
             if (hash_log.IsOpen())
                 hash_log.Write(game.VBlankCount(), guest::Mem().Ram(), guest::kRamSize,
                                guest::Mem().Scratchpad(), guest::kScratchpadSize);

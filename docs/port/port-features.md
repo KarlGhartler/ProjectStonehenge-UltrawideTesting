@@ -412,3 +412,9 @@ The save, load and format messages are reworded just enough for a computer (User
 - Camera: in the player-view branch of `UpdateViewCameras` (HUD-only, cockpit and external views of player 1), after the solve and the zoom ray and before `UpdateCameraMatrices`, the head angles are composed with the camera angles C+0x10 of C0 (V+0xB0) and C1 (V+0x270) through `func_00102EF0` (R(camera) * R(head), as the game adds its own look-around offset V+0x80). The view, screen and clip matrices, culling, the sky dome and sun (built from C+0x10) all follow; the eye position, flight model and the game's own camera state are untouched (the solve rebuilds the angles from V+0x20 / V+0x80 every tick). Death, mission-end, carrier, projectile-follow, replay and sequence cameras are not turned. Hor+ ultrawide is unchanged (projection width only).
 - Keys: F1 recentre, F3 head tracking off / on (not saved); only when NPClient was loaded and the debug overlay does not have the keyboard.
 - No GRAPHICS page row: the page's eight rows already fill its frame and port menu slots (§3).
+
+## Telemetry over UDP (local fork, optional layer)
+
+Player 1's flight state and weapon/hit events as JSON over UDP after every tick, on by default to
+127.0.0.1:20404, optional SimShaker for Aviators feed. Settings in the optional file `telemetry.ini`
+(not `settings.json`). Details: `telemetry.md`.

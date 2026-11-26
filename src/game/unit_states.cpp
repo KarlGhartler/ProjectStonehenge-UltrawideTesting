@@ -6,6 +6,7 @@
 
 #include "common/ee_math.h"
 #include "common/guest_stack.h"
+#include "common/port_hooks.h"
 #include "game/flight_common.h"
 #include "sce/sce.h"
 
@@ -183,7 +184,11 @@ void UpdateUnitStates() {
             GRef<u32>(u + 0x4C) = W(u + 0x4C) & 0xBFFFFFFFu;
         }
         if ((~W(u + 0x4C) & 0x10000000u) != 0) continue;
+        const u16 hp_before = GRef<u16>(u + 0x5E);
         ApplyDamage(i, u);
+        // port: telemetry (host only): the hits this step consumed are now in +0x50 bits 16-23.
+        if (i < 2 && GRef<u8>(u + 0x54) == 0)
+            port::TelemetryNoteDamageStep(i, (W(u + 0x50) >> 16) & 0xFFu, hp_before, GRef<u16>(u + 0x5E));
     }
     if (Players() == 2) {
         for (s32 p = 0; p < 2; ++p) {

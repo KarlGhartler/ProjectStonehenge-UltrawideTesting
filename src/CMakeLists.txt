@@ -48,6 +48,7 @@ add_library(ac04_platform STATIC
     platform/controls_file.cpp
     platform/debug/overlay.cpp
     platform/input.cpp
+    platform/telemetry.cpp
     platform/trackir.cpp
     platform/window.cpp
     platform/render/gs/gs_vulkan.cpp
@@ -61,7 +62,7 @@ add_library(ac04_platform STATIC
     platform/render/vk_context.cpp
     platform/render/vma_impl.cpp)
 target_link_libraries(ac04_platform PUBLIC ac04_core SDL3::SDL3-static ac04_volk ac04_vma ac04_imgui)
-target_link_libraries(ac04_platform PRIVATE ac04_smaa_textures advapi32)
+target_link_libraries(ac04_platform PRIVATE ac04_smaa_textures advapi32 ws2_32)
 ac04_add_shaders(ac04_platform
     "${CMAKE_SOURCE_DIR}/shaders/output.vert"
     "${CMAKE_SOURCE_DIR}/shaders/output.frag"
@@ -133,6 +134,7 @@ add_library(ac04_game OBJECT
     game/player_collision.cpp
     game/player_flight.cpp
     game/player_weapons.cpp
+    game/telemetry_sample.cpp
     game/projectile_draw.cpp
     game/projectiles.cpp
     game/effect_update.cpp

@@ -35,6 +35,37 @@ HeadTracking& Head() {
     return head;
 }
 
+TelemetryEvents& Telemetry() {
+    static TelemetryEvents events;
+    return events;
+}
+
+void TelemetryNoteSpecial(s32 player, s32 weapon_id) {
+    if (player < 0 || player > 1) return;
+    TelemetryEvents& t = Telemetry();
+    const size_t p = static_cast<size_t>(player);
+    t.specials[p] += 1;
+    if (TelemetryIsBomb(weapon_id)) t.bombs[p] += 1;
+    t.last_special_id[p] = static_cast<u8>(weapon_id);
+}
+
+void TelemetryNoteDamageStep(s32 player, u32 hit_flags, u16 hp_before, u16 hp_after) {
+    if (player < 0 || player > 1) return;
+    // Damaging flags (UpdateUnitStates' damage table): 0x01 bullet, 0x02 missile, 0x04 special
+    // weapon blast, 0x08 flak, 0x20 cannon blast, 0x40 collision with a unit, 0x80 terrain/mesh
+    // impact. HP 9999 (invulnerable) never drops, so the flags alone also count as a hit.
+    const u32 flags = hit_flags & 0xEFu;
+    const s32 lost = static_cast<s32>(static_cast<s16>(hp_before)) - static_cast<s32>(static_cast<s16>(hp_after));
+    if (flags == 0 && lost <= 0) return;
+    TelemetryEvents& t = Telemetry();
+    const size_t p = static_cast<size_t>(player);
+    t.hits[p] += 1;
+    const u32 dmg = lost > 0 ? static_cast<u32>(lost) : 0u;
+    t.hit_damage[p] += dmg;
+    t.last_hit_damage[p] = static_cast<u16>(dmg > 0xFFFFu ? 0xFFFFu : dmg);
+    t.last_hit_flags[p] = static_cast<u8>(hit_flags & 0xFFu);
+}
+
 void SetDisplayOptions(bool wide, bool ultrawide, int window_width, int window_height, bool keep_4x3_fov) {
     DisplayOptions& o = Display();
     o.aspect_w = wide ? 16 : 4;

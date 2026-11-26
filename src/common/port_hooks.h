@@ -155,4 +155,67 @@ struct HeadTracking {
 
 HeadTracking& Head();
 
+// Telemetry (port feature, optional layer; docs/port/telemetry.md): weapon and hit events of the
+// two players, counted by the game code where they happen (FirePlayerWeapons, the damage step in
+// UpdateUnitStates) so none is missed between two samples. Host state only: guest memory and the
+// game logic are not touched. The counters only grow (they wrap at 2^32); the host turns them into
+// packets after each tick (platform/telemetry.h).
+struct TelemetryEvents {
+    std::array<u32, 2> gun_rounds{};   // FireBullet calls (one round every 4 frames while firing)
+    std::array<u32, 2> missiles{};     // standard missiles launched (FireMissile)
+    std::array<u32, 2> specials{};     // special weapons released (FireSpecialWeapon), all kinds
+    std::array<u32, 2> bombs{};        // the specials that are bombs (TelemetryIsBomb)
+    std::array<u8, 2> last_special_id{0xFF, 0xFF};
+    std::array<u32, 2> hits{};         // damage steps with a damaging hit flag or an HP loss
+    std::array<u32, 2> hit_damage{};   // sum of the HP lost in those steps
+    std::array<u16, 2> last_hit_damage{};
+    std::array<u8, 2> last_hit_flags{};  // hit flags of the last hit (unit +0x50 bits 16-23)
+};
+
+TelemetryEvents& Telemetry();
+
+// Special weapon ids that are bombs or bomb dispensers (docs/subsystems/weapons.md: ids 0-2 bombs,
+// 4 cluster bomb, 5 fuel-air bomb, 6 scattered blasts, 7 dispenser). The others are missiles and
+// rockets.
+inline bool TelemetryIsBomb(s32 weapon_id) {
+    return weapon_id == 0 || weapon_id == 1 || weapon_id == 2 || (weapon_id >= 4 && weapon_id <= 7);
+}
+
+// Called by the game code (players 0 and 1 only).
+void TelemetryNoteSpecial(s32 player, s32 weapon_id);
+void TelemetryNoteDamageStep(s32 player, u32 hit_flags, u16 hp_before, u16 hp_after);
+
+// One tick's player state for telemetry, read from guest RAM by game::SampleTelemetry after the
+// tick (game/telemetry_sample.h). Units are converted with the game's own HUD constants.
+struct TelemetrySample {
+    bool valid = false;        // flight scene with a live player aircraft record
+    bool alive = false;        // unit +0x4C bit 0x1000000
+    bool paused = false;       // ctx flags 0x100 (pause menu)
+    bool in_control = false;   // gameplay sub-state 0xB (or carrier takeoff 0x1A), not paused
+    bool demo = false;         // attract-mode demo (game[0x29] == 4)
+    bool replay = false;       // replay playback sub-states 0x10-0x12
+    u16 scene = 0, sub = 0;
+    u32 vblank = 0;            // ctx frame counter
+    float pos_m[3] = {};       // world position, metres, y up
+    float vel_mps[3] = {};     // world velocity, m/s, y up
+    float speed_kmh = 0.0f;    // as the HUD's metric speed
+    float altitude_m = 0.0f;   // as the HUD's metric altitude (sea level)
+    float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;  // unit +0x10, radians
+    float throttle = 0.0f;     // player state +0x240, 0..1 (0.5 = stick neutral)
+    float afterburner = 0.0f;  // +0x244, 0..1 (ramps in and out)
+    bool afterburner_on = false;  // +0x188 bit 0x100000
+    float air_brake = 0.0f;    // +0x24C, 0..1
+    bool stall_warning = false;   // +0x188 bit 0x1000000 (HUD CAUTION / STALL)
+    float stall = 0.0f;        // 0..1 below the stall speed +0x12C (stall sink, func_00128E80)
+    bool gun_firing = false;   // muzzle flash counters +0x2BC/+0x2C0
+    u16 gun_ammo = 0;          // +0x158
+    u8 missiles_left = 0;      // +0x15A
+    u8 specials_left = 0;      // +0x15B
+    s8 special_id = -1;        // +0x173
+    s32 hp = 0, hp_max = 0;    // unit +0x5E, max by aircraft type (func_0011E878)
+    bool missile_alert = false;   // unit +0x50 & 0x3000300 (HUD MISSILE ALERT)
+    bool locked_on = false;       // unit +0x50 & 0x60006000 (HUD WARNING)
+    u8 view = 0;               // +0x149: 0 HUD only, 1 cockpit, 2 external
+};
+
 }  // namespace ac04::port

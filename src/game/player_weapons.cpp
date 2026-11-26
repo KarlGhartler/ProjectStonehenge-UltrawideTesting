@@ -6,6 +6,7 @@
 #include "game/game.h"
 
 #include "common/ee_math.h"
+#include "common/port_hooks.h"
 #include "common/guest_stack.h"
 #include "common/vu0_math.h"
 #include "game/flight_common.h"
@@ -649,6 +650,7 @@ void FirePlayerWeapons(s32 p) {
                 FireBullet(static_cast<u8>(p), muz + 0x10, node, u + 0x20);
             else
                 FireBullet(static_cast<u8>(p), muz, node, u + 0x20);
+            if (p < 2) port::Telemetry().gun_rounds[static_cast<size_t>(p)] += 1;  // port: telemetry (host only)
             const u16 ammo = static_cast<u16>(GRef<u16>(s + 0x158) - 1);
             GRef<u16>(s + 0x158) = ammo;
             if (MissionKind() == 0 && Game(0x29) != 3 && ammo == 0)
@@ -750,6 +752,7 @@ void FirePlayerWeapons(s32 p) {
             CopyQ(ang, u + 0x10);
             const u8 tgt = (W(s + 0x188) & 0xF00u) != 0 ? GRef<u8>(u + 0x62) : 0xFF;
             GRef<u16>(s + 0x162) = static_cast<u16>(FireMissile(static_cast<u8>(p), tgt, muz, ang, u + 0x20));
+            if (p < 2) port::Telemetry().missiles[static_cast<size_t>(p)] += 1;  // port: telemetry (host only)
             FollowProjectile(p, 0, GRef<s16>(s + 0x162));
             GRef<s32>(0x004205D0) = p;
             GRef<u32>(0x004205D4) = 0xF;
@@ -814,6 +817,7 @@ void FirePlayerWeapons(s32 p) {
             const u8 tgt = (W(s + 0x188) & (0x100u << k)) != 0 ? GRef<u8>(s + 0x154 + k) : 0xFF;
             GRef<u16>(s + 0x178) = static_cast<u16>(
                 FireSpecialWeapon(GRef<s8>(s + 0x173), p, tgt, muz, ang, u + 0x20, GRef<u8>(s + 0x183)));
+            port::TelemetryNoteSpecial(p, GRef<s8>(s + 0x173));  // port: telemetry (host only)
             const s8 kind = GRef<s8>(s + 0x173);
             if (kind == 6) GRef<u8>(s + 0x289) = 0x3C;
             if (kind == 8) {
