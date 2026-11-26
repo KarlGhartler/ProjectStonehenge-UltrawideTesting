@@ -47,6 +47,8 @@ while True:
         events[-1] = f"HIT dmg={d['HitDamage']} flags=0x{d['HitFlags']:02X} -> DamagePct {d['DamagePct']:.0f}%"
     if "SPECIAL" in events:
         events.append(f"(special id {d['SpecialId']})")
+    if prev is None or d.get("AircraftId") != prev.get("AircraftId"):
+        print(f"aircraft {d.get('AircraftId')} {d.get('AircraftName', '')} -> SimShaker {d.get('DcsName', '')}")
     for key, label in (("StallWarning", "STALL"), ("AfterburnerOn", "AFTERBURNER"), ("MissileAlert", "MISSILE ALERT")):
         if prev and d.get(key) != prev.get(key):
             events.append(label + (" on" if d.get(key) else " off"))

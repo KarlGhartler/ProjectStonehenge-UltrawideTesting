@@ -86,6 +86,7 @@ void SampleTelemetry(s32 player, port::TelemetrySample& out) {
     out.view = GRef<u8>(P + 0x149);
 
     out.hp = GRef<s16>(u + 0x5E);
+    out.aircraft_id = GRef<u8>(u + 0x69);
     out.hp_max = func_0011E878(GRef<u8>(u + 0x69));
     const u32 hit = W(u + 0x50);
     out.missile_alert = (hit & 0x3000300u) != 0;

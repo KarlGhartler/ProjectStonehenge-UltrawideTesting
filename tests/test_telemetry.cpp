@@ -199,3 +199,153 @@ TEST_CASE("telemetry: UDP loopback") {
     close(rx);
 #endif
 }
+
+TEST_CASE("telemetry: AC4 aircraft table and DCS names") {
+    CHECK(std::string(Ac4AircraftName(4)) == "F-14A");
+    CHECK(std::string(Ac4AircraftName(18)) == "SU-37");  // Yellow 13's type code 0x12
+    CHECK(std::string(Ac4AircraftName(21)) == "X-02");
+    CHECK(std::string(Ac4AircraftName(-1)).empty());
+    CHECK(std::string(Ac4AircraftName(24)).empty());
+    CHECK(FindAc4Aircraft("F-14A") == 4);
+    CHECK(FindAc4Aircraft("f14a") == 4);
+    CHECK(FindAc4Aircraft("F/A-18C") == 8);
+    CHECK(FindAc4Aircraft("fa-18c") == 8);
+    CHECK(FindAc4Aircraft("MIR-2000") == 6);
+    CHECK(FindAc4Aircraft("Tornado") == 7);
+    CHECK(FindAc4Aircraft("F-15 ACTIVE") == 20);
+    CHECK(FindAc4Aircraft("F-4E") == 2);
+    CHECK(FindAc4Aircraft("23") == 23);
+    CHECK(FindAc4Aircraft("Su-47") == 19);
+    CHECK(FindAc4Aircraft("B-52") == -1);
+
+    TelemetryConfig c;
+    CHECK(c.DcsName(1) == "F-5E-3");
+    CHECK(c.DcsName(2) == "F-4E-45MC");
+    CHECK(c.DcsName(4) == "F-15C");
+    CHECK(c.DcsName(8) == "FA-18C_hornet");
+    CHECK(c.DcsName(16) == "Su-27");
+    CHECK(c.DcsName(-1) == "F-15C");
+    CHECK(c.simshaker_exportcore);
+    for (int i = 0; i < kAc4AircraftCount; ++i) CHECK_FALSE(c.DcsName(i).empty());
+
+    std::vector<std::string> w;
+    c = ParseTelemetryConfig("dcs.F-14A = F-14B\nDCS.su-37=Su-27\ndcs.17 = Su-33\ndcs.B-52 = B-52H\ndcs.F-16C =\nsimshaker_exportcore = 0\n", &w);
+    CHECK(c.DcsName(4) == "F-14B");   // value keeps its case
+    CHECK(c.DcsName(18) == "Su-27");
+    CHECK(c.DcsName(17) == "Su-33");
+    CHECK(c.DcsName(3) == "FA-18C_hornet");  // empty value: default kept
+    CHECK_FALSE(c.simshaker_exportcore);
+    CHECK(w.size() == 2);  // unknown aircraft, empty value
+}
+
+TEST_CASE("telemetry: per-plane SimShaker fields") {
+    CHECK(SimShakerProfileFor("F-15C") == SimShakerProfile::Fc3);
+    CHECK(SimShakerProfileFor("Su-33") == SimShakerProfile::Fc3);
+    CHECK(SimShakerProfileFor("FA-18C_hornet") == SimShakerProfile::EngineRpm);
+    CHECK(SimShakerProfileFor("F-4E-45MC") == SimShakerProfile::EngineRpm);
+    CHECK(SimShakerProfileFor("M-2000C") == SimShakerProfile::PanelShake);
+    CHECK(SimShakerProfileFor("F-14B") == SimShakerProfile::F14);
+    CHECK(SimShakerProfileFor("F-16C_50") == SimShakerProfile::Basic);
+
+    TelemetryProcessor tp;
+    port::TelemetryEvents ev;
+    port::TelemetrySample s = Level(5, 200.0f);
+    s.aircraft_id = 4;
+    s.throttle = 1.0f;
+    const TelemetryFrame f = tp.Update(s, ev, 0, 0, 0);
+    CHECK(f.aircraft_id == 4);
+    const std::string j = FormatTelemetryJson(f, "F-15C");
+    CHECK(Has(j, "\"AircraftId\":4,"));
+    CHECK(Has(j, "\"AircraftName\":\"F-14A\","));
+    CHECK(Has(j, "\"DcsName\":\"F-15C\","));
+    CHECK_FALSE(Has(FormatTelemetryJson(f), "DcsName"));
+
+    const std::string fc3 = FormatSimShakerJson(f, 1.0, "Su-27");
+    CHECK(Has(fc3, "{\"name\":\"Su-27\","));
+    CHECK(Has(fc3, "\"mcpState\":"));
+    CHECK(Has(fc3, "\"rpm\":\"100~100\""));
+    const std::string hornet = FormatSimShakerJson(f, 1.0, "FA-18C_hornet");
+    CHECK(Has(hornet, "\"rpm\":\"100~100\""));
+    CHECK_FALSE(Has(hornet, "mcpState"));
+    CHECK(Has(FormatSimShakerJson(f, 1.0, "F-5E-3"), "\"rpm\":\"100.00~100.00\""));
+    const std::string mirage = FormatSimShakerJson(f, 1.0, "M-2000C");
+    CHECK(Has(mirage, "\"panelShake\":\"0.00~0.00~0.00\""));
+    CHECK_FALSE(Has(mirage, "\"rpm\""));
+    CHECK(Has(FormatSimShakerJson(f, 1.0, "F-14B"), "\"additionalData\":\"\""));
+    const std::string viper = FormatSimShakerJson(f, 1.0, "F-16C_50");
+    CHECK_FALSE(Has(viper, "\"rpm\""));
+    CHECK(Has(viper, "\"cannonShells\""));
+    CHECK(Has(FormatSimShakerJson(f, 1.0, "Odd\"Name"), "\"name\":\"Odd\\\"Name\""));
+}
+
+TEST_CASE("telemetry: export-core subscribe parsing and argument values") {
+    std::vector<std::string> k;
+    CHECK(ParseExportCoreSubscribe("{\"action\":\"subscribe\",\"keys\":[\"c13\",\"e28\"]}", k));
+    REQUIRE(k.size() == 2);
+    CHECK(k[0] == "c13");
+    CHECK(k[1] == "e28");
+    CHECK(ParseExportCoreSubscribe("{\"keys\": [], \"action\": \"subscribe\"}", k));
+    CHECK(k.empty());
+    CHECK_FALSE(ParseExportCoreSubscribe("{\"msg_type\":\"hello\"}", k));
+    TelemetryFrame f;
+    f.afterburner = 0.75f;
+    f.air_brake = 1.0f;
+    CHECK(ExportCoreArgValue("e28", f) == doctest::Approx(0.75f));
+    CHECK(ExportCoreArgValue("e21", f) == doctest::Approx(1.0f));
+    CHECK(ExportCoreArgValue("c615", f) == 0.0f);
+}
+
+TEST_CASE("telemetry: export-core TCP stand-in") {
+    ExportCoreServer srv;
+    std::string err;
+    // A high loopback port pair so a running DCS (12842) does not matter.
+    uint16_t tcp = 0;
+    for (uint16_t p = 41842; p < 41900 && tcp == 0; p += 2)
+        if (srv.Open(p, static_cast<uint16_t>(p + 1), err)) tcp = p;
+    REQUIRE(tcp != 0);
+#ifdef _WIN32
+    const SOCKET c = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    DWORD tmo = 2000;
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tmo), sizeof tmo);
+#else
+    const int c = socket(AF_INET, SOCK_STREAM, 0);
+    timeval tmo{2, 0};
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tmo, sizeof tmo);
+#endif
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(tcp);
+    REQUIRE(connect(c, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
+    TelemetryFrame f;
+    f.afterburner = 1.0f;
+    std::string got;
+    auto pump = [&](const std::string& type, bool data) {
+        srv.Poll(type, f, data);
+        char buf[2048];
+        const int n = static_cast<int>(recv(c, buf, sizeof buf, 0));
+        if (n > 0) got.append(buf, static_cast<size_t>(n));
+    };
+    pump("F-15C", false);  // accept: new_unit
+    CHECK(srv.Clients() == 1);
+    CHECK(Has(got, "{\"msg_type\":\"new_unit\",\"type\":\"F-15C\"}\n"));
+    const std::string sub = "{\"action\":\"subscribe\",\"keys\":[\"e28\",\"c42\"]}\n";
+    send(c, sub.c_str(), static_cast<int>(sub.size()), 0);
+    got.clear();
+    for (int i = 0; i < 20 && !Has(got, "newdata"); ++i) pump("F-15C", true);
+    CHECK(Has(got, "\"_UNITTYPE\":\"F-15C\""));
+    CHECK(Has(got, "\"e28\":1"));
+    CHECK(Has(got, "\"c42\":0"));
+    const std::vector<std::string> ks = srv.TakeNewSubscriptions();
+    CHECK(ks.size() == 2);
+    got.clear();
+    pump("Su-27", false);  // plane change
+    CHECK(Has(got, "\"type\":\"Su-27\""));
+#ifdef _WIN32
+    closesocket(c);
+#else
+    close(c);
+#endif
+    srv.Close();
+    CHECK_FALSE(srv.IsOpen());
+}

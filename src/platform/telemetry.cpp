@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -83,11 +84,23 @@ void Append(std::string& s, const char* key, int32_t v) {
 }
 void Append(std::string& s, const char* key, bool v) { Append(s, key, static_cast<uint32_t>(v ? 1 : 0)); }
 
+void AppendEscaped(std::string& s, const char* v) {
+    for (const char* c = v; *c; ++c) {
+        const unsigned char ch = static_cast<unsigned char>(*c);
+        if (ch == '"' || ch == '\\') {
+            s += '\\';
+            s += *c;
+        } else if (ch >= 0x20) {
+            s += *c;
+        }
+    }
+}
+
 void AppendStr(std::string& s, const char* key, const char* v) {
     s += '"';
     s += key;
     s += "\":\"";
-    s += v;
+    AppendEscaped(s, v);
     s += "\",";
 }
 void AppendStr(std::string& s, const char* key, float v, int decimals = 2) {
@@ -97,7 +110,79 @@ void AppendStr(std::string& s, const char* key, float v, int decimals = 2) {
     AppendStr(s, key, b);
 }
 
+std::string Normalise(const std::string& k) {
+    std::string n;
+    for (unsigned char c : k)
+        if (std::isalnum(c)) n += static_cast<char>(std::toupper(c));
+    return n;
+}
+
 }  // namespace
+
+// Defaults: the DCS type SimShaker handles best for each AC4 aircraft (docs/port/telemetry.md,
+// "Per-plane effects"). Exact modules where DCS has the type and SimShaker.lua feeds it from the
+// export data alone; otherwise the nearest Flaming Cliffs type (whose effects need nothing but the
+// export data), never a module whose effects need cockpit arguments AC4 cannot supply.
+const std::array<Ac4Aircraft, kAc4AircraftCount> kAc4Aircraft = {{
+    {"ZERO", "ZERO", "F-15C"},            // 0: not selectable
+    {"F-5E", "F-5E", "F-5E-3"},
+    {"F-4E", "F-4E", "F-4E-45MC"},
+    {"F16C", "F-16C", "FA-18C_hornet"},   // DCS F-16C_50: SimShaker reads its engine from cockpit args
+    {"F14A", "F-14A", "F-15C"},           // DCS F-14: SimShaker reads it from Heatblur's own values
+    {"A10A", "A-10A", "A-10A"},
+    {"MR2K", "MIR-2000", "M-2000C"},
+    {"TNDI", "TND-IDS", "F-15ESE"},
+    {"FA18", "F/A-18C", "FA-18C_hornet"},
+    {"F15C", "F-15C", "F-15C"},
+    {"MG29", "MIG-29A", "MiG-29A"},
+    {"F15E", "F-15E", "F-15ESE"},
+    {"F117", "F-117A", "FA-18C_hornet"},
+    {"EF2K", "EF-2000", "MiG-29S"},
+    {"RM01", "R-M01", "M-2000C"},
+    {"F-2A", "F-2A", "FA-18C_hornet"},
+    {"SU35", "SU-35", "Su-27"},
+    {"F22A", "F-22A", "F-15C"},
+    {"SU37", "SU-37", "Su-33"},
+    {"S37A", "S-37A", "J-11A"},
+    {"ACTV", "F-15 ACTIVE", "F-15C"},
+    {"X-02", "X-02", "F-15C"},
+    {"SOLV", "SOLV", "F-15C"},            // 22: not selectable
+    {"F04T", "F-4E", "F-4E-45MC"},        // 23: the opening sequence's F-4E
+}};
+
+const char* Ac4AircraftName(int id) {
+    return id >= 0 && id < kAc4AircraftCount ? kAc4Aircraft[static_cast<size_t>(id)].name : "";
+}
+
+int FindAc4Aircraft(const std::string& key) {
+    const std::string k = Normalise(key);
+    if (k.empty()) return -1;
+    long n = 0;
+    if (ParseInt(k, 0, kAc4AircraftCount - 1, n)) return static_cast<int>(n);
+    for (int i = 0; i < kAc4AircraftCount; ++i) {
+        const Ac4Aircraft& a = kAc4Aircraft[static_cast<size_t>(i)];
+        if (i == 23) continue;  // "F-4E" is aircraft 2; 23 only by number
+        if (k == Normalise(a.code) || k == Normalise(a.name)) return i;
+    }
+    // Common spellings.
+    static const struct { const char* alias; int id; } kAliases[] = {
+        {"MIRAGE2000", 6}, {"M2000", 6},   {"TORNADO", 7}, {"TNDIDS", 7}, {"FA18", 8},     {"F18", 8},
+        {"F18C", 8},       {"MIG29", 10},  {"F117", 12},   {"TYPHOON", 13}, {"RAFALE", 14}, {"RAFALEM", 14},
+        {"SU47", 19},      {"F15ACTV", 20}, {"F15ACTIVE", 20}, {"X02", 21}, {"F2", 15},      {"SU35", 16},
+    };
+    for (const auto& a : kAliases)
+        if (k == a.alias) return a.id;
+    return -1;
+}
+
+TelemetryConfig::TelemetryConfig() {
+    for (size_t i = 0; i < dcs_names.size(); ++i) dcs_names[i] = kAc4Aircraft[i].dcs;
+}
+
+const std::string& TelemetryConfig::DcsName(int aircraft_id) const {
+    static const std::string kFallback = "F-15C";
+    return aircraft_id >= 0 && aircraft_id < kAc4AircraftCount ? dcs_names[static_cast<size_t>(aircraft_id)] : kFallback;
+}
 
 TelemetryConfig ParseTelemetryConfig(const std::string& text, std::vector<std::string>* warnings) {
     TelemetryConfig c;
@@ -131,7 +216,17 @@ TelemetryConfig ParseTelemetryConfig(const std::string& text, std::vector<std::s
         else if (key == "simshaker_host") ok = !val.empty() && (c.simshaker_host = val, true);
         else if (key == "simshaker_port")
             ok = ParseInt(val, 1, 65535, num) && (c.simshaker_port = static_cast<uint16_t>(num), true);
-        else {
+        else if (key == "simshaker_exportcore") ok = ParseBool(val, c.simshaker_exportcore);
+        else if (key == "simshaker_exportcore_port")
+            ok = ParseInt(val, 1, 65535, num) && (c.simshaker_exportcore_port = static_cast<uint16_t>(num), true);
+        else if (key.rfind("dcs.", 0) == 0) {
+            const int id = FindAc4Aircraft(key.substr(4));
+            if (id < 0) {
+                warn("unknown aircraft '" + key.substr(4) + "' (use the hangar name, e.g. dcs.F-14A)");
+                continue;
+            }
+            ok = !val.empty() && (c.dcs_names[static_cast<size_t>(id)] = val, true);
+        } else {
             warn("unknown key '" + key + "'");
             continue;
         }
@@ -203,6 +298,7 @@ TelemetryFrame TelemetryProcessor::Update(const port::TelemetrySample& s, const 
         return f;
     }
 
+    f.aircraft_id = s.aircraft_id;
     f.running = s.alive && !s.replay;
     f.in_control = s.in_control && s.alive;
     f.speed_kmh = s.speed_kmh;
@@ -282,10 +378,13 @@ TelemetryFrame TelemetryProcessor::Update(const port::TelemetrySample& s, const 
     return f;
 }
 
-std::string FormatTelemetryJson(const TelemetryFrame& f) {
+std::string FormatTelemetryJson(const TelemetryFrame& f, const std::string& dcs_name) {
     std::string s;
-    s.reserve(1100);
+    s.reserve(1200);
     s += "{\"Game\":\"AC04\",";
+    Append(s, "AircraftId", f.aircraft_id);
+    AppendStr(s, "AircraftName", Ac4AircraftName(f.aircraft_id));
+    if (!dcs_name.empty()) AppendStr(s, "DcsName", dcs_name.c_str());
     Append(s, "Seq", f.seq);
     Append(s, "Tick", f.tick);
     Append(s, "Running", f.running);
@@ -342,13 +441,13 @@ std::string FormatTelemetryJson(const TelemetryFrame& f) {
     return s;
 }
 
-std::string FormatSimShakerJson(const TelemetryFrame& f, double model_time) {
+std::string FormatSimShakerJson(const TelemetryFrame& f, double model_time, const std::string& dcs_name) {
     if (!f.running) return {};
     constexpr float kDegToRad = 1.0f / kRadToDeg;
     std::string s;
     s.reserve(900);
     s += '{';
-    AppendStr(s, "name", "F-15C");
+    AppendStr(s, "name", dcs_name.c_str());
     AppendStr(s, "modelTime", static_cast<float>(model_time));
     AppendStr(s, "asl", f.altitude_m);
     AppendStr(s, "agl", f.altitude_m);
@@ -380,25 +479,61 @@ std::string FormatSimShakerJson(const TelemetryFrame& f, double model_time) {
     const bool bomb = port::TelemetryIsBomb(f.special_id);
     std::snprintf(b, sizeof b, "4470*%u~%s*%u", f.missiles_left, bomb ? "4590" : "4480", f.specials_left);
     AppendStr(s, "payload", b);
+    // Per-type fields, as SimShaker.lua's branch for that type adds them.
     // Engine RPM in %: throttle 0..1 -> 65..100, afterburner adds up to 2 %.
     const float rpm = 65.0f + 35.0f * Clamp(f.throttle, 0.0f, 1.0f) + 2.0f * f.afterburner;
-    std::snprintf(b, sizeof b, "%.0f~%.0f", static_cast<double>(rpm), static_cast<double>(rpm));
-    AppendStr(s, "rpm", b);
-    // MCP state (FC3 order): index 5 MasterWarning (damage or a fresh hit), 11 StallSignalization.
-    std::string mcp;
-    for (int i = 0; i < 26; ++i) {
-        bool v = false;
-        if (i == 5) v = f.hit_pulse || f.damage_pct >= 50.0f;
-        if (i == 11) v = f.stall_warning;
-        if (i) mcp += '~';
-        mcp += v ? "true" : "false";
+    const SimShakerProfile profile = SimShakerProfileFor(dcs_name);
+    switch (profile) {
+        case SimShakerProfile::Fc3:
+        case SimShakerProfile::Fc3Lite: {
+            // MCP state (FC3 order): index 5 MasterWarning (damage or a fresh hit), 11 StallSignalization.
+            std::string mcp;
+            for (int i = 0; i < 26; ++i) {
+                bool v = false;
+                if (i == 5) v = f.hit_pulse || f.damage_pct >= 50.0f;
+                if (i == 11) v = f.stall_warning;
+                if (i) mcp += '~';
+                mcp += v ? "true" : "false";
+            }
+            AppendStr(s, "mcpState", mcp.c_str());
+            AppendStr(s, "dcsFlaps", "0");   // AC4 has no flaps, canopy, wing sweep or fold in flight
+            AppendStr(s, "dcsCanopy", "0");
+            AppendStr(s, "dcsWings", "0");
+            std::snprintf(b, sizeof b, "%.0f~%.0f", static_cast<double>(rpm), static_cast<double>(rpm));
+            AppendStr(s, "rpm", b);
+            break;
+        }
+        case SimShakerProfile::EngineRpm:
+            // F-5E reads its gauges (%.2f), the others LoGetEngineInfo (%.0f).
+            std::snprintf(b, sizeof b, dcs_name.rfind("F-5E", 0) == 0 ? "%.2f~%.2f" : "%.0f~%.0f", static_cast<double>(rpm),
+                          static_cast<double>(rpm));
+            AppendStr(s, "rpm", b);
+            break;
+        case SimShakerProfile::PanelShake:
+            // Cockpit-panel shake arguments 181/180/189; AC4 has no such animation.
+            AppendStr(s, "panelShake", "0.00~0.00~0.00");
+            break;
+        case SimShakerProfile::F14:
+            AppendStr(s, "additionalData", "");  // Heatblur's values; nothing equivalent in AC4
+            break;
+        case SimShakerProfile::Basic:
+            break;
     }
-    AppendStr(s, "mcpState", mcp.c_str());
-    AppendStr(s, "dcsFlaps", "0");
-    AppendStr(s, "dcsCanopy", "0");
-    AppendStr(s, "dcsWings", "0");
     s.back() = '}';
     return s;
+}
+
+SimShakerProfile SimShakerProfileFor(const std::string& n) {
+    static const char* const kFc3[] = {"MiG-29A", "MiG-29G", "MiG-29S", "Su-25", "Su-25T", "Su-27", "Su-33", "F-15C", "A-10A", "J-11A"};
+    for (const char* t : kFc3)
+        if (n == t) return SimShakerProfile::Fc3;
+    if (n == "F-5E-3_FC" || n == "F-86F_FC" || n == "MiG-15bis_FC") return SimShakerProfile::Fc3Lite;
+    if (n == "FA-18C_hornet" || n == "F-15ESE" || n == "F-4E-45MC" || n == "F-5E" || n == "F-5E-3" || n == "Mirage-F1CE" ||
+        n == "Mirage-F1EE" || n == "Mirage-F1BE")
+        return SimShakerProfile::EngineRpm;
+    if (n == "M-2000C") return SimShakerProfile::PanelShake;
+    if (n.find("F-14") != std::string::npos) return SimShakerProfile::F14;
+    return SimShakerProfile::Basic;
 }
 
 TelemetrySender::~TelemetrySender() { Close(); }
@@ -479,6 +614,240 @@ void TelemetrySender::Close() {
 #endif
     open_ = false;
     socket_ = 0;
+}
+
+// ---- export-core stand-in ----------------------------------------------------------------------
+
+namespace {
+
+#ifdef _WIN32
+using SockT = SOCKET;
+constexpr SockT kBadSock = INVALID_SOCKET;
+void CloseSock(SockT x) { closesocket(x); }
+bool WouldBlock() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+void SetNonBlocking(SockT x) {
+    u_long nb = 1;
+    ioctlsocket(x, FIONBIO, &nb);
+}
+bool StartSockets() {
+    static bool ok = false;
+    if (!ok) {
+        WSADATA d;
+        ok = WSAStartup(MAKEWORD(2, 2), &d) == 0;
+    }
+    return ok;
+}
+#else
+using SockT = int;
+constexpr SockT kBadSock = -1;
+void CloseSock(SockT x) { ::close(x); }
+bool WouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK; }
+void SetNonBlocking(SockT x) { fcntl(x, F_SETFL, fcntl(x, F_GETFL, 0) | O_NONBLOCK); }
+bool StartSockets() { return true; }
+#endif
+
+SockT ToSock(uintptr_t v) { return static_cast<SockT>(v); }
+uintptr_t FromSock(SockT x) { return static_cast<uintptr_t>(x); }
+
+sockaddr_in Loopback(uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(port);
+    return a;
+}
+
+}  // namespace
+
+bool ParseExportCoreSubscribe(const std::string& line, std::vector<std::string>& keys) {
+    keys.clear();
+    if (line.find("\"subscribe\"") == std::string::npos) return false;
+    const size_t k = line.find("\"keys\"");
+    if (k == std::string::npos) return false;
+    const size_t open = line.find('[', k), close = line.find(']', k);
+    if (open == std::string::npos || close == std::string::npos || close < open) return false;
+    size_t i = open + 1;
+    while (true) {
+        const size_t q1 = line.find('"', i);
+        if (q1 == std::string::npos || q1 > close) break;
+        const size_t q2 = line.find('"', q1 + 1);
+        if (q2 == std::string::npos || q2 > close) break;
+        keys.push_back(line.substr(q1 + 1, q2 - q1 - 1));
+        i = q2 + 1;
+    }
+    return true;
+}
+
+float ExportCoreArgValue(const std::string& key, const TelemetryFrame& f) {
+    // Draw arguments of DCS's aircraft models: 28/29 afterburner flame, 21 and 182 air brake.
+    if (key == "e28" || key == "e29") return Clamp(f.afterburner, 0.0f, 1.0f);
+    if (key == "e21" || key == "e182") return Clamp(f.air_brake, 0.0f, 1.0f);
+    return 0.0f;
+}
+
+ExportCoreServer::~ExportCoreServer() { Close(); }
+
+bool ExportCoreServer::Open(uint16_t tcp_port, uint16_t udp_port, std::string& error) {
+    Close();
+    if (!StartSockets()) {
+        error = "WSAStartup failed";
+        return false;
+    }
+    const SockT l = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (l == kBadSock) {
+        error = "socket() failed";
+        return false;
+    }
+    sockaddr_in a = Loopback(tcp_port);
+    if (::bind(l, reinterpret_cast<const sockaddr*>(&a), sizeof a) != 0 || ::listen(l, 4) != 0) {
+        CloseSock(l);
+        error = "TCP port " + std::to_string(tcp_port) + " is in use (DCS running?)";
+        return false;
+    }
+    SetNonBlocking(l);
+    listen_ = FromSock(l);
+    // SimShaker may also send its subscriptions to the UDP port; optional.
+    const SockT u = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (u != kBadSock) {
+        sockaddr_in b = Loopback(udp_port);
+        if (::bind(u, reinterpret_cast<const sockaddr*>(&b), sizeof b) == 0) {
+            SetNonBlocking(u);
+            udp_ = FromSock(u);
+        } else {
+            CloseSock(u);
+        }
+    }
+    return true;
+}
+
+void ExportCoreServer::Close() {
+    for (Client& c : clients_) CloseSock(ToSock(c.sock));
+    clients_.clear();
+    if (listen_ != kNone) CloseSock(ToSock(listen_));
+    if (udp_ != kNone) CloseSock(ToSock(udp_));
+    listen_ = udp_ = kNone;
+    keys_.clear();
+}
+
+size_t ExportCoreServer::Clients() const { return clients_.size(); }
+
+std::vector<std::string> ExportCoreServer::TakeNewSubscriptions() {
+    std::vector<std::string> r;
+    r.swap(new_keys_);
+    return r;
+}
+
+void ExportCoreServer::HandleLine(const std::string& line) {
+    std::vector<std::string> keys;
+    if (!ParseExportCoreSubscribe(line, keys)) return;
+    for (const std::string& k : keys) {
+        if (std::find(keys_.begin(), keys_.end(), k) != keys_.end()) continue;
+        keys_.push_back(k);
+        new_keys_.push_back(k);
+    }
+}
+
+void ExportCoreServer::SendAll(const std::string& msg) {
+    for (Client& c : clients_) {
+        if (c.sock == kNone) continue;
+        // Small messages on a local socket: a short or failed send drops the client (it reconnects).
+#ifdef _WIN32
+        const int r = ::send(ToSock(c.sock), msg.data(), static_cast<int>(msg.size()), 0);
+#else
+        const auto r = ::send(ToSock(c.sock), msg.data(), msg.size(), MSG_NOSIGNAL);
+#endif
+        if (r != static_cast<decltype(r)>(msg.size())) {
+            CloseSock(ToSock(c.sock));
+            c.sock = kNone;
+        }
+    }
+    clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const Client& c) { return c.sock == kNone; }),
+                   clients_.end());
+}
+
+void ExportCoreServer::Poll(const std::string& unit_type, const TelemetryFrame& f, bool send_data) {
+    if (listen_ == kNone) return;
+    std::string new_unit;
+    {
+        std::string esc;
+        AppendEscaped(esc, unit_type.c_str());
+        new_unit = "{\"msg_type\":\"new_unit\",\"type\":\"" + esc + "\"}\n";
+    }
+    // New clients get the current unit type first (Protocol.lua's init).
+    while (clients_.size() < 8) {
+        const SockT c = ::accept(ToSock(listen_), nullptr, nullptr);
+        if (c == kBadSock) break;
+        SetNonBlocking(c);
+        clients_.push_back(Client{FromSock(c), {}});
+#ifdef _WIN32
+        ::send(c, new_unit.data(), static_cast<int>(new_unit.size()), 0);
+#else
+        ::send(c, new_unit.data(), new_unit.size(), MSG_NOSIGNAL);
+#endif
+    }
+    char buf[4096];
+    for (Client& c : clients_) {
+        while (c.sock != kNone) {
+#ifdef _WIN32
+            const int n = ::recv(ToSock(c.sock), buf, sizeof buf, 0);
+#else
+            const auto n = ::recv(ToSock(c.sock), buf, sizeof buf, 0);
+#endif
+            if (n > 0) {
+                c.rx.append(buf, static_cast<size_t>(n));
+                if (c.rx.size() > 65536) c.rx.clear();
+                continue;
+            }
+            if (n < 0 && WouldBlock()) break;
+            CloseSock(ToSock(c.sock));  // closed or failed
+            c.sock = kNone;
+        }
+        size_t nl;
+        while ((nl = c.rx.find('\n')) != std::string::npos) {
+            HandleLine(c.rx.substr(0, nl));
+            c.rx.erase(0, nl + 1);
+        }
+    }
+    clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const Client& c) { return c.sock == kNone; }),
+                   clients_.end());
+    if (udp_ != kNone) {
+        while (true) {
+#ifdef _WIN32
+            const int n = ::recv(ToSock(udp_), buf, sizeof buf - 1, 0);
+#else
+            const auto n = ::recv(ToSock(udp_), buf, sizeof buf - 1, 0);
+#endif
+            if (n <= 0) break;
+            std::string text(buf, static_cast<size_t>(n));
+            size_t start = 0, nl;
+            while ((nl = text.find('\n', start)) != std::string::npos) {
+                HandleLine(text.substr(start, nl - start));
+                start = nl + 1;
+            }
+            if (start < text.size()) HandleLine(text.substr(start));
+        }
+    }
+    // A plane change: new_unit, and the subscriptions start over (Protocol.lua newUnit).
+    if (unit_type != unit_type_) {
+        unit_type_ = unit_type;
+        keys_.clear();
+        SendAll(new_unit);
+    }
+    if (send_data && !clients_.empty()) {
+        std::string m = "{\"msg_type\":\"newdata\",\"data\":{\"_UNITTYPE\":\"";
+        AppendEscaped(m, unit_type.c_str());
+        m += "\"";
+        for (const std::string& k : keys_) {
+            char v[48];
+            std::snprintf(v, sizeof v, "%.4g", static_cast<double>(ExportCoreArgValue(k, f)));
+            m += ",\"";
+            AppendEscaped(m, k.c_str());
+            m += "\":";
+            m += v;
+        }
+        m += "}}\n";
+        SendAll(m);
+    }
 }
 
 }  // namespace ac04::platform

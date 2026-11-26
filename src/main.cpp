@@ -557,6 +557,8 @@ int Run(int argc, char** argv) {
     // the user data folder (never written by the port); on by default, never in validation runs.
     TelemetryConfig telemetry_cfg;
     TelemetrySender telemetry_json, telemetry_simshaker;
+    ExportCoreServer telemetry_exportcore;
+    int telemetry_aircraft = -2;  // last logged aircraft id
     TelemetryProcessor telemetry_proc;
     bool telemetry_simshaker_live = false;
     if (!validation_run) {
@@ -575,6 +577,13 @@ int Run(int argc, char** argv) {
                 if (telemetry_simshaker.Open(telemetry_cfg.simshaker_host, telemetry_cfg.simshaker_port, terr))
                     AC04_LOG_INFO("telemetry", "SimShaker feed to %s:%u", telemetry_cfg.simshaker_host.c_str(),
                                   static_cast<unsigned>(telemetry_cfg.simshaker_port));
+                if (telemetry_simshaker.IsOpen() && telemetry_cfg.simshaker_exportcore) {
+                    if (telemetry_exportcore.Open(telemetry_cfg.simshaker_exportcore_port, 12843, terr))
+                        AC04_LOG_INFO("telemetry", "SimShaker export core on 127.0.0.1:%u",
+                                      static_cast<unsigned>(telemetry_cfg.simshaker_exportcore_port));
+                    else
+                        AC04_LOG_WARN("telemetry", "SimShaker export core off: %s", terr.c_str());
+                }
                 else
                     AC04_LOG_WARN("telemetry", "SimShaker feed off: %s", terr.c_str());
             }
@@ -1318,7 +1327,13 @@ int Run(int argc, char** argv) {
                 game::SampleTelemetry(0, ts);
                 const auto& motors = sce::Host().pad_motors[0];
                 const TelemetryFrame tf = telemetry_proc.Update(ts, port::Telemetry(), 0, motors[0], motors[1]);
-                if (telemetry_json.IsOpen()) telemetry_json.Send(FormatTelemetryJson(tf));
+                const std::string& dcs_name = telemetry_cfg.DcsName(tf.aircraft_id);
+                if (tf.aircraft_id != telemetry_aircraft && ts.valid) {
+                    telemetry_aircraft = tf.aircraft_id;
+                    AC04_LOG_INFO("telemetry", "aircraft %d %s -> SimShaker type %s", tf.aircraft_id,
+                                  Ac4AircraftName(tf.aircraft_id), dcs_name.c_str());
+                }
+                if (telemetry_json.IsOpen()) telemetry_json.Send(FormatTelemetryJson(tf, dcs_name));
                 if (telemetry_simshaker.IsOpen()) {
                     // SimShaker.lua's protocol: "Go flight." on start, data 15 times a second,
                     // "Good luck, pilot." on stop.
@@ -1327,7 +1342,13 @@ int Run(int argc, char** argv) {
                     telemetry_simshaker_live = tf.running;
                     if (tf.running && (tf.seq & 3u) == 0)
                         telemetry_simshaker.Send(FormatSimShakerJson(
-                            tf, std::chrono::duration<double>(std::chrono::steady_clock::now() - telemetry_start).count()));
+                            tf, std::chrono::duration<double>(std::chrono::steady_clock::now() - telemetry_start).count(),
+                            dcs_name));
+                    if (telemetry_exportcore.IsOpen()) {
+                        telemetry_exportcore.Poll(tf.running ? dcs_name : std::string("NONE"), tf, (tf.seq & 3u) == 0);
+                        for (const std::string& k : telemetry_exportcore.TakeNewSubscriptions())
+                            AC04_LOG_INFO("telemetry", "SimShaker subscribed to %s (%s)", k.c_str(), dcs_name.c_str());
+                    }
                 }
             }
             if (hash_log.IsOpen())

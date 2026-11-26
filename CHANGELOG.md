@@ -1,5 +1,15 @@
 # Changelog (local fork)
 
+## 2026-11-26 - telemetry branch: per-plane SimShaker types
+- AC4 aircraft id (unit +0x69) in the telemetry: AircraftId, AircraftName and DcsName in the JSON.
+- SimShaker feed: `name` = a DCS type per AC4 aircraft (exact module where SimShaker feeds it from
+  the export data, nearest Flaming Cliffs type otherwise; table in docs/port/telemetry.md), with the
+  per-type fields of SimShaker.lua (FC3 mcpState/flaps/canopy/wings, rpm, M-2000C panelShake, F-14
+  additionalData). Override per plane in telemetry.ini: `dcs.F-14A = F-14B`.
+- Export-core stand-in (127.0.0.1:12842 TCP, 12843 UDP; `simshaker_exportcore`): new_unit on connect
+  and plane change, newdata with _UNITTYPE and the subscribed arguments (afterburner, air brake;
+  others 0); subscriptions are logged.
+
 ## 2026-11-26 - telemetry branch
 - Telemetry over UDP for bass shakers and dashboards (docs/port/telemetry.md): player 1's speed,
   altitude, throttle, afterburner, air brake, stall, G-load, attitude and rates, damage, and gun,

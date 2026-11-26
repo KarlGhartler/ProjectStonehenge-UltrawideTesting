@@ -16,6 +16,7 @@ try {
       foreach ($k in 'GunFiring','StallWarning','AfterburnerOn','MissileAlert') { if ($d.$k -ne $prev.$k) { $ev += "$k=$($d.$k)" } }
       if ($ev.Count) { Write-Host ("  [{0}] {1}" -f $d.Tick, ($ev -join '  ')) -ForegroundColor Yellow }
     }
+    if (-not $prev -or $d.AircraftId -ne $prev.AircraftId) { Write-Host ("aircraft {0} {1} -> SimShaker {2}" -f $d.AircraftId, $d.AircraftName, $d.DcsName) -ForegroundColor Cyan }
     if (([DateTime]::Now - $last).TotalMilliseconds -gt 250) {
       $last = [DateTime]::Now
       Write-Host ("seq {0} run={1} ctl={2} spd {3:N0} km/h alt {4:N0} m thr {5:N2} ab {6:N2} G {7:N1} stall {8:N2} dmg {9:N0}% ammo {10} msl {11} sp {12}" -f `

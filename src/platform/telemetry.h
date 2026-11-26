@@ -12,6 +12,7 @@
 // validation runs. Nothing changes in guest memory or the game logic.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -21,17 +22,44 @@
 
 namespace ac04::platform {
 
+// AC4's aircraft ids (unit +0x69 / game[0x00]; the ELF's short-code table 0x002A1C70 and name
+// table 0x00384588 list them in this order). 1-21 are the hangar's aircraft; 0, 22 and 23 are not
+// player-selectable (23 is the opening sequence's F-4E).
+constexpr int kAc4AircraftCount = 24;
+struct Ac4Aircraft {
+    const char* code;   // the game's 4-letter code ("F14A")
+    const char* name;   // the hangar name ("F-14A")
+    const char* dcs;    // default DCS type name for the SimShaker feed (see docs/port/telemetry.md)
+};
+extern const std::array<Ac4Aircraft, kAc4AircraftCount> kAc4Aircraft;
+// The hangar name, or "" for an id outside the table.
+const char* Ac4AircraftName(int id);
+// Index into kAc4Aircraft for "4", "F14A", "F-14A", "f-14a" (letters and digits compared,
+// case-insensitive); -1 if none.
+int FindAc4Aircraft(const std::string& key);
+
 struct TelemetryConfig {
     bool enabled = true;
     std::string host = "127.0.0.1";
     uint16_t port = 20404;
     int pulse_ms = 120;  // 16-2000
     // Second, optional output: the DCS export feed of SimShaker for Aviators (the JSON its
-    // SimShaker.lua sends, 15 per second), presented as an F-15C, so its built-in effects (gun,
-    // weapon release, G, AoA/stall buffet, engine) run without a profile. Off by default.
+    // SimShaker.lua sends, 15 per second), presented as a DCS type per AC4 aircraft (dcs_names),
+    // so its built-in per-aircraft effects (gun, weapon release, G, AoA/stall buffet, engine) run
+    // without a profile. Off by default.
     bool simshaker = false;
     std::string simshaker_host = "127.255.255.255";
     uint16_t simshaker_port = 29375;
+    // The DCS type name sent as "name" per AC4 aircraft id (defaults kAc4Aircraft[].dcs; ini keys
+    // "dcs.<aircraft> = <DCS name>", e.g. "dcs.F-14A = F-14B").
+    std::array<std::string, kAc4AircraftCount> dcs_names;
+    // Stand-in for DCS's export-core TCP server (127.0.0.1:12842): SimShaker connects to it to
+    // learn the unit type ("new_unit") and to subscribe to cockpit/draw arguments. On with the feed.
+    bool simshaker_exportcore = true;
+    uint16_t simshaker_exportcore_port = 12842;
+
+    TelemetryConfig();
+    const std::string& DcsName(int aircraft_id) const;
 };
 
 // "key = value" lines; '#' and ';' start comments. Unknown keys and bad values keep the default
@@ -76,6 +104,7 @@ struct TelemetryFrame {
     // Felt acceleration along the flight path / across it, in g (for the SimShaker feed).
     float accel_fwd_g = 0.0f;
     float tas_mps = 0.0f;
+    int32_t aircraft_id = -1;
 };
 
 // Turns per-tick samples and event counters into frames (G-load, rates, pulses).
@@ -100,11 +129,66 @@ private:
     float rates_[3] = {};
 };
 
-std::string FormatTelemetryJson(const TelemetryFrame& f);
+// dcs_name: the DCS type the SimShaker feed presents (DcsName); "" leaves "DcsName" out.
+std::string FormatTelemetryJson(const TelemetryFrame& f, const std::string& dcs_name = {});
 
-// SimShaker for Aviators feed (DCS SimShaker.lua layout: string values, "~"-joined vectors).
-// model_time in seconds. Returns "" when nothing should be sent (not running).
-std::string FormatSimShakerJson(const TelemetryFrame& f, double model_time);
+// Which of SimShaker.lua's per-type branches a DCS name falls into (the fields it adds).
+enum class SimShakerProfile {
+    Fc3,        // MiG-29A/G/S, Su-25/25T, Su-27, Su-33, F-15C, A-10A, J-11A: mcpState, flaps, canopy, wings, rpm
+    Fc3Lite,    // F-5E-3_FC, F-86F_FC, MiG-15bis_FC: the same with wings 0
+    EngineRpm,  // FA-18C_hornet, F-15ESE, F-4E-45MC, F-5E(-3), Mirage-F1*: rpm "left~right"
+    PanelShake, // M-2000C: panelShake (no rpm)
+    F14,        // anything with "F-14": additionalData (Heatblur's values; none here)
+    Basic,      // any other name: the common fields only
+};
+SimShakerProfile SimShakerProfileFor(const std::string& dcs_name);
+
+// SimShaker for Aviators feed (DCS SimShaker.lua layout: string values, "~"-joined vectors), with
+// the per-type fields SimShaker.lua adds for dcs_name. model_time in seconds. Returns "" when
+// nothing should be sent (not running).
+std::string FormatSimShakerJson(const TelemetryFrame& f, double model_time, const std::string& dcs_name = "F-15C");
+
+// Minimal stand-in for DCS's SimShaker export core (dcs-export-core: Network.lua, Protocol.lua):
+// a TCP server for SimShaker's client plus the UDP subscription port. Sends {"msg_type":"new_unit",
+// "type":...} on connect and on a plane change, and 15 times a second {"msg_type":"newdata",
+// "data":{"_UNITTYPE":..., subscribed keys}}. Subscribed cockpit arguments ("c<n>") are 0; draw
+// arguments ("e<n>") use the AC4 equivalents in ExportCoreArgValue. Non-blocking, loopback only.
+class ExportCoreServer {
+public:
+    ExportCoreServer() = default;
+    ~ExportCoreServer();
+    ExportCoreServer(const ExportCoreServer&) = delete;
+    ExportCoreServer& operator=(const ExportCoreServer&) = delete;
+    bool Open(uint16_t tcp_port, uint16_t udp_port, std::string& error);
+    bool IsOpen() const { return listen_ != kNone; }
+    void Close();
+    // Once per game tick. unit_type "NONE" outside a flight. send_data: time for a newdata message.
+    void Poll(const std::string& unit_type, const TelemetryFrame& f, bool send_data);
+    size_t Clients() const;
+    // Keys subscribed since the last call (for the log: shows what SimShaker wants per plane).
+    std::vector<std::string> TakeNewSubscriptions();
+
+private:
+    static constexpr uintptr_t kNone = ~uintptr_t{0};
+    struct Client {
+        uintptr_t sock = kNone;
+        std::string rx;
+    };
+    void HandleLine(const std::string& line);
+    void SendAll(const std::string& msg);
+    uintptr_t listen_ = kNone, udp_ = kNone;
+    std::vector<Client> clients_;
+    std::vector<std::string> keys_, new_keys_;
+    std::string unit_type_ = "NONE";
+};
+
+// The value DCS would report for a subscribed export-core key, from AC4's state: draw arguments
+// e28/e29 (afterburner) = afterburner, e21/e182 (air brake) = air brake; everything else 0.
+float ExportCoreArgValue(const std::string& key, const TelemetryFrame& f);
+
+// Parses one line from SimShaker ({"action":"subscribe","keys":["c13","e28"]}); false if not a
+// subscribe message.
+bool ParseExportCoreSubscribe(const std::string& line, std::vector<std::string>& keys);
 
 // Non-blocking UDP datagram sender.
 class TelemetrySender {

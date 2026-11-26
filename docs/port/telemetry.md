@@ -19,14 +19,25 @@ pulse_ms = 120         ; how long the event pulse flags stay 1 (16-2000)
 simshaker = 0          ; 1 = also send the SimShaker for Aviators feed (below)
 simshaker_host = 127.255.255.255
 simshaker_port = 29375
+simshaker_exportcore = 1        ; the export-core TCP stand-in for SimShaker (below)
+simshaker_exportcore_port = 12842
+dcs.F-14A = F-14B      ; per-plane override of the DCS type the SimShaker feed presents
 ```
+
+`dcs.<aircraft>` takes the hangar name (`F-14A`, `F/A-18C`, `MIR-2000`, `TND-IDS`, `SU-37`,
+`F-15 ACTIVE`), the game's code (`F14A`, `MR2K`), a common spelling (`Tornado`, `Rafale`, `Su-47`) or
+the id number; case, `-`, `/` and spaces do not matter. The value is a DCS type name, case-sensitive,
+exactly as DCS's `LoGetSelfData().Name` spells it (see the table below).
 
 ## JSON feed (default, port 20404)
 
-One flat JSON object per tick (59.94/s), numbers only except `"Game":"AC04"`. Flags are 0/1.
+One flat JSON object per tick (59.94/s), numbers only except `"Game":"AC04"`, `AircraftName` and
+`DcsName`. Flags are 0/1.
 
 | Key | Meaning | Source |
 |---|---|---|
+| AircraftId, AircraftName | AC4 aircraft id and hangar name (table below); -1 / "" outside a flight | unit +0x69 (= game[0x00] 0x0029F350 for player 1) |
+| DcsName | the DCS type the SimShaker feed presents for this aircraft | telemetry.ini `dcs.*` or the default |
 | Seq, Tick | packet counter, game frame counter | host, ctx +0x28 |
 | Running | in a mission, player alive, not a replay | scene 2, unit +0x4C bit 0x1000000 |
 | InControl, Paused, Demo, Replay, Scene, Sub | game state | sub 0xB/0x1A, ctx flags 0x100, game[0x29]==4, subs 0x10-0x12 |
@@ -67,11 +78,73 @@ SimHub has no reader for an unknown game's UDP JSON on its own. Two ways:
 
 The same JSON layout as SimShaker's own DCS export script (`SimShaker.lua`: string values, `~`-joined
 vectors, broadcast to 127.255.255.255:29375, "Go flight." / "Good luck, pilot."), 15 per second while
-Running, presented as an F-15C: `cannonShells` = gun ammo, `payload` = two stations (missiles 4.4.7,
-special 4.5 bomb or 4.4.8 missile) with their counts, `acceleration` = forward g ~ GLoad ~ 0, `aoa`
-from the stall state (18-24 degrees while stalling), `rpm` from throttle and afterburner, `mcpState`
-MasterWarning on a hit or above 50 % damage, StallSignalization on the stall warning. Untested against
-SimShaker: whether it accepts the feed without DCS running is unknown.
+Running: `name` = the DCS type for the current aircraft (below), `cannonShells` = gun ammo, `payload`
+= two stations (missiles 4.4.7, special 4.5 bomb or 4.4.8 missile) with their counts, `acceleration`
+= forward g ~ GLoad ~ 0, `aoa` from the stall state (18-24 degrees while stalling), plus the fields
+SimShaker.lua's branch for that type adds:
+
+| DCS types | Extra fields (SimShaker.lua) | From AC4 |
+|---|---|---|
+| F-15C, Su-27, Su-33, J-11A, MiG-29A/G/S, A-10A, Su-25/25T (Flaming Cliffs) | mcpState, dcsFlaps, dcsCanopy, dcsWings, rpm "L~R" | rpm from throttle + afterburner; mcpState MasterWarning on a hit or above 50 % damage, StallSignalization on the stall warning; flaps/canopy/wings 0 |
+| F-5E-3_FC, F-86F_FC, MiG-15bis_FC | the same, wings 0 | the same |
+| FA-18C_hornet, F-15ESE, F-4E-45MC, F-5E(-3), Mirage-F1CE/EE/BE | rpm "L~R" | throttle + afterburner |
+| M-2000C | panelShake (cockpit args 181/180/189), no rpm | 0~0~0 (AC4 has no such animation) |
+| any "F-14" name | additionalData (Heatblur's own values), no rpm | "" |
+| anything else (F-16C_50, JF-17, AV8BNA, ...) | none | none |
+
+**How SimShaker knows the plane.** Only the `name` field of this feed: SimShaker's DCS export is
+`SimShaker.lua` (this feed) plus the export core (`dcs-export-core`), a TCP server inside DCS on
+port 12842 that SimShaker connects to. `ExportDevice.lua`'s `NEW_UNIT=<type>` datagram to
+127.0.0.1:12846 goes from DCS's aircraft device to that export core inside DCS, not to SimShaker, so
+the port does not send it. The export core tells SimShaker the type again (`{"msg_type":"new_unit",
+"type":...}` and `_UNITTYPE` in every `newdata`) and answers SimShaker's subscriptions to cockpit
+(`c<n>`) and draw (`e<n>`) arguments. With `simshaker_exportcore = 1` (the default with the feed) the
+port runs a stand-in on 127.0.0.1:12842 (TCP; subscriptions also on UDP 12843) that does the same:
+new_unit on connect and plane change, newdata 15/s with draw arguments 28/29 = afterburner, 21/182 =
+air brake, everything else 0. Each key SimShaker subscribes to is logged once ("SimShaker subscribed
+to e28 (F-15C)"), which shows what an aircraft's SimShaker effects read. Not started when the port
+cannot bind 12842 (DCS running).
+
+### Per-plane effects: AC4 aircraft -> DCS type
+
+AC4's aircraft id is unit +0x69 of the player's unit (player 1 also game[0x00] 0x0029F350); the
+order is the ELF's code table at 0x002A1C70 (`ZERO F-5E F-4E F16C F14A ...`) and hangar-name table at
+0x00384588. Checked against the code: ids 1, 6, 7 are the two-gun aircraft in `FirePlayerWeapons`
+(F-5E, MIR-2000, TND-IDS), the "RETURN TO CARRIER" mask 0x00204114 is ids 2, 4, 8, 14, 21 (F-4E,
+F-14A, F/A-18C, R-M01, X-02), and enemy type 0x12 (Yellow 13) is 18 = SU-37.
+
+The rule for the defaults: the exact DCS module when SimShaker.lua feeds it from the export data
+alone; otherwise the closest Flaming Cliffs type, because SimShaker drives those entirely from this
+feed. Modules whose SimShaker effects read cockpit arguments or the module's own data (F-16C_50,
+F-14, AV-8B, JF-17) would lose their engine and afterburner effects here.
+
+| Id | AC4 | DCS type (default) | Why |
+|---|---|---|---|
+| 1 | F-5E | F-5E-3 | exact module |
+| 2 | F-4E | F-4E-45MC | exact module |
+| 3 | F-16C | FA-18C_hornet | DCS's F-16C_50 has no SimShaker.lua branch (its rpm comes from cockpit args); the Hornet is the nearest light multirole fighter fed from the export data |
+| 4 | F-14A | F-15C | SimShaker reads the F-14's engines/afterburner/wings from Heatblur's own data (`additionalData`), which AC4 cannot supply; the F-15C is the nearest twin-engine air-superiority fighter with full FC3 effects (and SimShaker's F-15C critical-AoA buffet). `dcs.F-14A = F-14B` to try the real one |
+| 5 | A-10A | A-10A | exact (FC3) |
+| 6 | MIR-2000 | M-2000C | exact module (panelShake 0; SimShaker's M-2000C may take its engine from cockpit args: if its rumble stays silent, `dcs.MIR-2000 = F-15C` or `MiG-29A`) |
+| 7 | TND-IDS | F-15ESE | two-seat twin-engine strike aircraft, rpm from the export data |
+| 8 | F/A-18C | FA-18C_hornet | exact module |
+| 9 | F-15C | F-15C | exact (FC3) |
+| 10 | MIG-29A | MiG-29A | exact (FC3) |
+| 11 | F-15E | F-15ESE | exact module |
+| 12 | F-117A | FA-18C_hornet | no stealth type in DCS; twin-engine single-seat attack jet. `A-10A` is the subsonic, no-afterburner alternative |
+| 13 | EF-2000 | MiG-29S | no Typhoon in SimShaker; light twin-engine agile fighter (FC3) |
+| 14 | R-M01 | M-2000C | Dassault delta (Rafale M lineage) |
+| 15 | F-2A | FA-18C_hornet | F-16 derivative, same reason as the F-16C |
+| 16 | SU-35 | Su-27 | Flanker derivative (FC3) |
+| 17 | F-22A | F-15C | the F-15's successor in role (FC3) |
+| 18 | SU-37 | Su-33 | canard Flanker (FC3); keeps it apart from the Su-35 |
+| 19 | S-37A | J-11A | Sukhoi Flanker-family stand-in for the Berkut (FC3); a third Flanker profile |
+| 20 | F-15 ACTIVE | F-15C | F-15 (FC3) |
+| 21 | X-02 | F-15C | fictional; heavy twin-engine fighter (FC3) |
+| 0, 22, 23 | ZERO, SOLV, F04T | F-15C, F-15C, F-4E-45MC | not selectable (23 = the opening sequence's F-4E) |
+
+Untested against SimShaker itself: whether it accepts the feed without DCS running, and which of its
+per-aircraft effects it enables for these types (its effect table per aircraft is in its settings).
 
 ## Listeners
 

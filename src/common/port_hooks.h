@@ -216,6 +216,8 @@ struct TelemetrySample {
     bool missile_alert = false;   // unit +0x50 & 0x3000300 (HUD MISSILE ALERT)
     bool locked_on = false;       // unit +0x50 & 0x60006000 (HUD WARNING)
     u8 view = 0;               // +0x149: 0 HUD only, 1 cockpit, 2 external
+    s32 aircraft_id = -1;      // unit +0x69 (= game[0x00] for player 1): 1 F-5E ... 21 X-02
+                               // (platform/telemetry.h kAc4Aircraft)
 };
 
 }  // namespace ac04::port
