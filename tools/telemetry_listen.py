@@ -49,9 +49,9 @@ while True:
         events.append(f"(special id {d['SpecialId']})")
     if prev is None or d.get("AircraftId") != prev.get("AircraftId"):
         print(f"aircraft {d.get('AircraftId')} {d.get('AircraftName', '')} -> SimShaker {d.get('DcsName', '')}")
-    for key, label in (("StallWarning", "STALL"), ("AfterburnerOn", "AFTERBURNER"), ("MissileAlert", "MISSILE ALERT")):
+    for key, label in (("StallWarning", "STALL"), ("AfterburnerOn", "AFTERBURNER"), ("MissileAlert", "MISSILE ALERT"), ("WingMoving", "WINGS MOVING")):
         if prev and d.get(key) != prev.get(key):
-            events.append(label + (" on" if d.get(key) else " off"))
+            events.append(label + (" on" if d.get(key) else " off") + (f" (sweep {d.get('WingSweep', 0):.2f})" if key == "WingMoving" else ""))
     if events:
         print(f"  [{d['Tick']:>7}] " + "  ".join(events))
     now = time.time()

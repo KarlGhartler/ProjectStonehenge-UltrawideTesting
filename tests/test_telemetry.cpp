@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <string>
+#include <thread>
 
 #include "common/port_hooks.h"
 #include "platform/telemetry.h"
@@ -221,7 +223,9 @@ TEST_CASE("telemetry: AC4 aircraft table and DCS names") {
     TelemetryConfig c;
     CHECK(c.DcsName(1) == "F-5E-3");
     CHECK(c.DcsName(2) == "F-4E-45MC");
-    CHECK(c.DcsName(4) == "F-15C");
+    CHECK(c.DcsName(4) == "Su-33");   // swing wings: wing_sweep_dcs
+    CHECK(c.DcsName(7) == "Su-33");
+    CHECK(c.DcsName(21) == "F-15C");  // X-02: wingtips only, not swapped
     CHECK(c.DcsName(8) == "FA-18C_hornet");
     CHECK(c.DcsName(16) == "Su-27");
     CHECK(c.DcsName(-1) == "F-15C");
@@ -326,7 +330,12 @@ TEST_CASE("telemetry: export-core TCP stand-in") {
         const int n = static_cast<int>(recv(c, buf, sizeof buf, 0));
         if (n > 0) got.append(buf, static_cast<size_t>(n));
     };
-    pump("F-15C", false);  // accept: new_unit
+    // The connection can reach the listen queue a moment after connect() returns.
+    for (int i = 0; i < 200 && srv.Clients() == 0; ++i) {
+        srv.Poll("F-15C", f, false);
+        if (srv.Clients() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    pump("F-15C", false);  // new_unit (sent on accept)
     CHECK(srv.Clients() == 1);
     CHECK(Has(got, "{\"msg_type\":\"new_unit\",\"type\":\"F-15C\"}\n"));
     const std::string sub = "{\"action\":\"subscribe\",\"keys\":[\"e28\",\"c42\"]}\n";
@@ -348,4 +357,54 @@ TEST_CASE("telemetry: export-core TCP stand-in") {
 #endif
     srv.Close();
     CHECK_FALSE(srv.IsOpen());
+}
+
+TEST_CASE("telemetry: wing sweep") {
+    std::vector<std::string> w;
+    TelemetryConfig c = ParseTelemetryConfig("wing_sweep_dcs = none\n", &w);
+    CHECK(w.empty());
+    CHECK(c.DcsName(4) == "F-15C");
+    CHECK(c.DcsName(7) == "F-15ESE");
+    c = ParseTelemetryConfig("wing_sweep_dcs = MiG-29A\ndcs.TND-IDS = F-15ESE\n", &w);
+    CHECK(c.DcsName(4) == "MiG-29A");
+    CHECK(c.DcsName(7) == "F-15ESE");  // an explicit dcs.* line wins
+    CHECK(port::TelemetryHasWingSweep(4));
+    CHECK(port::TelemetryHasWingSweep(21));
+    CHECK_FALSE(port::TelemetryHasWingSweep(9));
+
+    TelemetryProcessor tp(100);  // 6 ticks
+    port::TelemetryEvents ev;
+    port::TelemetrySample s = Level(1, 150.0f);
+    s.aircraft_id = 4;
+    s.has_wing_sweep = true;
+    TelemetryFrame f = tp.Update(s, ev, 0, 0, 0);
+    CHECK(f.has_wing_sweep);
+    CHECK_FALSE(f.wing_moving);
+    // Sweeping back at the game's rate (node 0.01 per tick = 0.02 of the 0..1 sweep).
+    for (u32 t = 2; t <= 11; ++t) {
+        s = Level(t, 150.0f);
+        s.aircraft_id = 4;
+        s.has_wing_sweep = true;
+        s.wing_sweep = 0.02f * static_cast<float>(t - 1);
+        f = tp.Update(s, ev, 0, 0, 0);
+    }
+    CHECK(f.wing_moving);
+    CHECK(f.wing_sweep == doctest::Approx(0.2f));
+    CHECK(f.wing_sweep_rate == doctest::Approx(1.2f));
+    const std::string j = FormatTelemetryJson(f);
+    CHECK(Has(j, "\"HasWingSweep\":1,"));
+    CHECK(Has(j, "\"WingSweep\":0.200,"));
+    CHECK(Has(j, "\"WingMoving\":1,"));
+    CHECK(Has(FormatSimShakerJson(f, 1.0, "Su-33"), "\"dcsWings\":\"0.200\""));
+    CHECK(Has(FormatSimShakerJson(f, 1.0, "F-5E-3_FC"), "\"dcsWings\":\"0.000\""));
+    // Held: WingMoving stays 1 for the pulse, then drops.
+    for (u32 t = 12; t < 18; ++t) {
+        s = Level(t, 150.0f);
+        s.aircraft_id = 4;
+        s.has_wing_sweep = true;
+        s.wing_sweep = 0.2f;
+        f = tp.Update(s, ev, 0, 0, 0);
+    }
+    CHECK_FALSE(f.wing_moving);
+    CHECK(f.wing_sweep_rate == 0.0f);
 }

@@ -53,6 +53,12 @@ struct TelemetryConfig {
     // The DCS type name sent as "name" per AC4 aircraft id (defaults kAc4Aircraft[].dcs; ini keys
     // "dcs.<aircraft> = <DCS name>", e.g. "dcs.F-14A = F-14B").
     std::array<std::string, kAc4AircraftCount> dcs_names;
+    std::array<bool, kAc4AircraftCount> dcs_set{};  // set by a dcs.* line (wins over wing_sweep_dcs)
+    // The DCS type for the swing-wing aircraft (F-14A, TND-IDS; kWingSweepSwap) so SimShaker's
+    // "Wings Fold/Unfold" effect plays when their wings sweep: the Su-33 is the Flaming Cliffs type
+    // whose wing value (dcsWings) SimShaker animates, with full engine effects. "" (ini: none) keeps
+    // their dcs_names entries (F-15C / F-15ESE); the FC3 types still carry dcsWings = the sweep.
+    std::string wing_sweep_dcs = "Su-33";
     // Stand-in for DCS's export-core TCP server (127.0.0.1:12842): SimShaker connects to it to
     // learn the unit type ("new_unit") and to subscribe to cockpit/draw arguments. On with the feed.
     bool simshaker_exportcore = true;
@@ -105,7 +111,14 @@ struct TelemetryFrame {
     float accel_fwd_g = 0.0f;
     float tas_mps = 0.0f;
     int32_t aircraft_id = -1;
+    bool has_wing_sweep = false;
+    float wing_sweep = 0.0f;       // 0 forward .. 1 swept (F-14A, TND-IDS, X-02 wingtips)
+    float wing_sweep_rate = 0.0f;  // per second, signed
+    bool wing_moving = false;      // the wings moved within the last pulse_ms
 };
+
+// Aircraft that wing_sweep_dcs applies to: ZERO (F-14A data), F-14A, TND-IDS.
+bool WingSweepSwap(int aircraft_id);
 
 // Turns per-tick samples and event counters into frames (G-load, rates, pulses).
 class TelemetryProcessor {
@@ -127,6 +140,8 @@ private:
     float hit_intensity_ = 0;
     float g_load_ = 1.0f, g_total_ = 1.0f;
     float rates_[3] = {};
+    float prev_wing_ = -1.0f;
+    int wing_left_ = 0;
 };
 
 // dcs_name: the DCS type the SimShaker feed presents (DcsName); "" leaves "DcsName" out.

@@ -1,5 +1,12 @@
 # Changelog (local fork)
 
+## 2026-11-26 - telemetry branch: wing sweep
+- WingSweep (0..1), WingSweepRate, WingMoving, HasWingSweep in the JSON for the aircraft with moving
+  wings (F-14A, TND-IDS, X-02 wingtips): moving-part node 19 (aircraft block 3, speed-driven).
+- SimShaker: dcsWings = the sweep for the FC3 types; the F-14A and TND-IDS present as Su-33 by
+  default (telemetry.ini `wing_sweep_dcs`, `none` = F-15C / F-15ESE) so its Wings Fold/Unfold effect
+  plays while they sweep. SimHub formula in docs/port/telemetry.md.
+
 ## 2026-11-26 - telemetry branch: per-plane SimShaker types
 - AC4 aircraft id (unit +0x69) in the telemetry: AircraftId, AircraftName and DcsName in the JSON.
 - SimShaker feed: `name` = a DCS type per AC4 aircraft (exact module where SimShaker feeds it from

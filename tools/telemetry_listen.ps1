@@ -13,7 +13,7 @@ try {
       $ev = @()
       foreach ($k in 'Missiles','Bombs','Specials','Hits') { if ($d.$k -ne $prev.$k) { $ev += $k.ToUpper() } }
       if ($d.Hits -ne $prev.Hits) { $ev += "dmg=$($d.HitDamage) flags=$($d.HitFlags) DamagePct=$([math]::Round($d.DamagePct))" }
-      foreach ($k in 'GunFiring','StallWarning','AfterburnerOn','MissileAlert') { if ($d.$k -ne $prev.$k) { $ev += "$k=$($d.$k)" } }
+      foreach ($k in 'GunFiring','StallWarning','AfterburnerOn','MissileAlert','WingMoving') { if ($d.$k -ne $prev.$k) { $ev += "$k=$($d.$k)" } }
       if ($ev.Count) { Write-Host ("  [{0}] {1}" -f $d.Tick, ($ev -join '  ')) -ForegroundColor Yellow }
     }
     if (-not $prev -or $d.AircraftId -ne $prev.AircraftId) { Write-Host ("aircraft {0} {1} -> SimShaker {2}" -f $d.AircraftId, $d.AircraftName, $d.DcsName) -ForegroundColor Cyan }

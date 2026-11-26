@@ -87,6 +87,12 @@ void SampleTelemetry(s32 player, port::TelemetrySample& out) {
 
     out.hp = GRef<s16>(u + 0x5E);
     out.aircraft_id = GRef<u8>(u + 0x69);
+    if (port::TelemetryHasWingSweep(out.aircraft_id)) {
+        float w = F(P + 0x1C0 + 19 * 4);
+        w = (w - 0.5f) * 2.0f;
+        out.has_wing_sweep = true;
+        out.wing_sweep = w < 0.0f ? 0.0f : (w > 1.0f ? 1.0f : w);
+    }
     out.hp_max = func_0011E878(GRef<u8>(u + 0x69));
     const u32 hit = W(u + 0x50);
     out.missile_alert = (hit & 0x3000300u) != 0;

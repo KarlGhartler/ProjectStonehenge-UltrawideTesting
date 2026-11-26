@@ -22,6 +22,7 @@ simshaker_port = 29375
 simshaker_exportcore = 1        ; the export-core TCP stand-in for SimShaker (below)
 simshaker_exportcore_port = 12842
 dcs.F-14A = F-14B      ; per-plane override of the DCS type the SimShaker feed presents
+wing_sweep_dcs = Su-33 ; DCS type for the swing-wing F-14A and TND-IDS ("none" = their dcs.* default)
 ```
 
 `dcs.<aircraft>` takes the hangar name (`F-14A`, `F/A-18C`, `MIR-2000`, `TND-IDS`, `SU-37`,
@@ -57,6 +58,7 @@ One flat JSON object per tick (59.94/s), numbers only except `"Game":"AC04"`, `A
 | HitPulse, Hits, HitDamage, HitIntensity, HitFlags | player hit: counter, HP lost, 0..1 (collisions 1), flags 1 bullet 2 missile 4 special 8 flak 0x20 cannon 0x40 unit collision 0x80 terrain | `UpdateUnitStates` damage step hook (unit +0x50 bits 16-23, HP before/after) |
 | MissileAlert, LockedOn | HUD MISSILE ALERT / WARNING | unit +0x50 & 0x3000300 / 0x60006000 |
 | View | 0 HUD only, 1 cockpit, 2 external | +0x149 |
+| HasWingSweep, WingSweep, WingSweepRate, WingMoving | aircraft with moving wings (F-14A, TND-IDS, X-02 wingtips); sweep 0 forward .. 1 swept; per second; 1 while the wings move (held `pulse_ms`) | moving-part node 19, player state +0x1C0 + 19·4 (`UpdateAircraftMovingParts`; "Wing sweep" below) |
 | RumbleSmall, RumbleLarge | the game's own pad motors (0/1, 0-255) | `scePadSetActDirect` |
 
 Events survive packet loss: the counters only grow; the pulses last `pulse_ms`.
@@ -105,6 +107,49 @@ air brake, everything else 0. Each key SimShaker subscribes to is logged once ("
 to e28 (F-15C)"), which shows what an aircraft's SimShaker effects read. Not started when the port
 cannot bind 12842 (DCS running).
 
+### Wing sweep
+
+AC4 has no wing-sweep logic of its own: the wings are one of the data-driven moving parts
+(`UpdateAircraftMovingParts` 0x001206E0, aircraft block 3, `../formats/AIRCRAFT.md`). Dumping block 3
+of the 24 variant-0 aircraft entries (DATA 101-124) shows a speed-driven record on **node 19** only
+for the variable-geometry aircraft:
+
+| Aircraft | Node 19 record | Meaning |
+|---|---|---|
+| F-14A (and ZERO, an F-14A data copy) | source 6 (speed +0x130 via +0x25C), 13.89-16.20 -> 0.5-1, rate 0.01/tick; node 24 the same | wings sweep between about 500 and 583 km/h (x 36 = km/h), ~0.8 s for the full travel. Node 20 (41.67-43.98, ~1500-1580 km/h) is probably the glove vanes |
+| TND-IDS | 13.89-16.20 -> 0.5-1, rate 0.01 | the same sweep, 500-583 km/h |
+| X-02 | 23.15-23.84 -> 0.5-1, rate 0.01 | the morphing wingtips, ~833-858 km/h |
+
+No other aircraft has node 19 (there is no MiG-23 or Su-24 in AC4). The sampler reads the animated
+angle (rate-limited towards the target, so it moves the way the model does) and maps 0.5..1 to
+WingSweep 0..1. That node 19 is the wing is inferred from this data (it is exactly the swing-wing
+aircraft), not checked against the model.
+
+**SimShaker.** Its effect list has "Wings Fold/Unfold" ("vibration at unfolding or moving wings";
+`wings_moving.uwv`); the app tracks the wing position over time (`WingsPosition_t1/_t2`, a
+WingsMovementFilter setting) and plays it while the position changes. Two inputs feed it in DCS:
+- Flaming Cliffs types: `dcsWings` = `LoGetMechInfo().wing.value`, sent by SimShaker.lua for all
+  FC3 types; the only FC3 type with moving wings is the **Su-33** (wing fold), so the Su-33's effect
+  table is the one that surely has the effect (the app has `Su_33_WingsPosition` /
+  `Su_33_WingsFoldVibro`).
+- F-14: `F14_WingPosLeft/Right` from Heatblur's own export device (`additionalData`, "name=value;"
+  with names only Heatblur's module knows); the F-14's engine values come the same way, so an F-14
+  type here would have neither engine nor wings.
+
+So by default the F-14A and TND-IDS present themselves as **Su-33** (`wing_sweep_dcs`), with
+`dcsWings` = WingSweep: full FC3 engine/AoA/gun effects plus Wings Fold/Unfold while the wings sweep.
+All FC3 types carry `dcsWings` = WingSweep, so with `wing_sweep_dcs = none` the F-14A goes back to
+F-15C and still sends the wing value, which only plays if SimShaker's F-15C table has the effect
+(probably not). A `dcs.F-14A = ...` line always wins.
+
+**SimHub** (UDPConnector), a ShakeIt custom effect while the wings move, stronger the faster they go:
+
+```
+return $prop('UDPConnectorDataPlugin.WingMoving') ? Math.min(100, 30 + 50 * Math.abs($prop('UDPConnectorDataPlugin.WingSweepRate'))) : 0;
+```
+
+(a low frequency, 25-40 Hz, suits a hydraulic rumble; WingSweepRate is about 1.2/s at the game's rate).
+
 ### Per-plane effects: AC4 aircraft -> DCS type
 
 AC4's aircraft id is unit +0x69 of the player's unit (player 1 also game[0x00] 0x0029F350); the
@@ -123,10 +168,10 @@ F-14, AV-8B, JF-17) would lose their engine and afterburner effects here.
 | 1 | F-5E | F-5E-3 | exact module |
 | 2 | F-4E | F-4E-45MC | exact module |
 | 3 | F-16C | FA-18C_hornet | DCS's F-16C_50 has no SimShaker.lua branch (its rpm comes from cockpit args); the Hornet is the nearest light multirole fighter fed from the export data |
-| 4 | F-14A | F-15C | SimShaker reads the F-14's engines/afterburner/wings from Heatblur's own data (`additionalData`), which AC4 cannot supply; the F-15C is the nearest twin-engine air-superiority fighter with full FC3 effects (and SimShaker's F-15C critical-AoA buffet). `dcs.F-14A = F-14B` to try the real one |
+| 4 | F-14A | Su-33 (wing_sweep_dcs; F-15C with `none`) | swing wings: see "Wing sweep". F-15C reason: SimShaker reads the F-14's engines/afterburner/wings from Heatblur's own data (`additionalData`), which AC4 cannot supply; the F-15C is the nearest twin-engine air-superiority fighter with full FC3 effects (and SimShaker's F-15C critical-AoA buffet). `dcs.F-14A = F-14B` to try the real one |
 | 5 | A-10A | A-10A | exact (FC3) |
 | 6 | MIR-2000 | M-2000C | exact module (panelShake 0; SimShaker's M-2000C may take its engine from cockpit args: if its rumble stays silent, `dcs.MIR-2000 = F-15C` or `MiG-29A`) |
-| 7 | TND-IDS | F-15ESE | two-seat twin-engine strike aircraft, rpm from the export data |
+| 7 | TND-IDS | Su-33 (wing_sweep_dcs; F-15ESE with `none`) | swing wings; otherwise the two-seat twin-engine strike F-15ESE |
 | 8 | F/A-18C | FA-18C_hornet | exact module |
 | 9 | F-15C | F-15C | exact (FC3) |
 | 10 | MIG-29A | MiG-29A | exact (FC3) |

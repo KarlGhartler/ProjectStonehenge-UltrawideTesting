@@ -218,6 +218,17 @@ struct TelemetrySample {
     u8 view = 0;               // +0x149: 0 HUD only, 1 cockpit, 2 external
     s32 aircraft_id = -1;      // unit +0x69 (= game[0x00] for player 1): 1 F-5E ... 21 X-02
                                // (platform/telemetry.h kAc4Aircraft)
+    // Variable-geometry wings: moving-part node 19's animated angle (player state +0x1C0 + 19 * 4,
+    // UpdateAircraftMovingParts), driven by the speed in the aircraft data (F-14A / TND-IDS 500-583
+    // km/h, X-02 wingtips 833-858 km/h). The node rests at 0.5 (wings forward) and goes to 1.
+    bool has_wing_sweep = false;
+    float wing_sweep = 0.0f;   // 0 forward .. 1 fully swept
 };
+
+// Aircraft whose moving-part data has the speed-driven wing node 19: 0 (ZERO, the F-14A's data),
+// 4 F-14A, 7 TND-IDS, 21 X-02 (wingtips).
+inline bool TelemetryHasWingSweep(s32 aircraft_id) {
+    return aircraft_id == 0 || aircraft_id == 4 || aircraft_id == 7 || aircraft_id == 21;
+}
 
 }  // namespace ac04::port

@@ -179,9 +179,14 @@ TelemetryConfig::TelemetryConfig() {
     for (size_t i = 0; i < dcs_names.size(); ++i) dcs_names[i] = kAc4Aircraft[i].dcs;
 }
 
+bool WingSweepSwap(int aircraft_id) { return aircraft_id == 0 || aircraft_id == 4 || aircraft_id == 7; }
+
 const std::string& TelemetryConfig::DcsName(int aircraft_id) const {
     static const std::string kFallback = "F-15C";
-    return aircraft_id >= 0 && aircraft_id < kAc4AircraftCount ? dcs_names[static_cast<size_t>(aircraft_id)] : kFallback;
+    if (aircraft_id < 0 || aircraft_id >= kAc4AircraftCount) return kFallback;
+    const size_t i = static_cast<size_t>(aircraft_id);
+    if (!dcs_set[i] && WingSweepSwap(aircraft_id) && !wing_sweep_dcs.empty()) return wing_sweep_dcs;
+    return dcs_names[i];
 }
 
 TelemetryConfig ParseTelemetryConfig(const std::string& text, std::vector<std::string>* warnings) {
@@ -225,7 +230,11 @@ TelemetryConfig ParseTelemetryConfig(const std::string& text, std::vector<std::s
                 warn("unknown aircraft '" + key.substr(4) + "' (use the hangar name, e.g. dcs.F-14A)");
                 continue;
             }
-            ok = !val.empty() && (c.dcs_names[static_cast<size_t>(id)] = val, true);
+            ok = !val.empty() && (c.dcs_names[static_cast<size_t>(id)] = val, c.dcs_set[static_cast<size_t>(id)] = true, true);
+        } else if (key == "wing_sweep_dcs") {
+            std::string l = val;
+            std::transform(l.begin(), l.end(), l.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            c.wing_sweep_dcs = (l.empty() || l == "none" || l == "off" || l == "0") ? std::string() : val;
         } else {
             warn("unknown key '" + key + "'");
             continue;
@@ -292,6 +301,8 @@ TelemetryFrame TelemetryProcessor::Update(const port::TelemetrySample& s, const 
     f.hits = hit;
 
     if (!s.valid) {
+        prev_wing_ = -1.0f;
+        wing_left_ = 0;
         have_prev_ = false;
         g_load_ = g_total_ = 1.0f;
         gun_round_left_ = missile_left_ = bomb_left_ = special_left_ = hit_left_ = 0;
@@ -324,6 +335,23 @@ TelemetryFrame TelemetryProcessor::Update(const port::TelemetrySample& s, const 
     f.missile_alert = s.missile_alert;
     f.locked_on = s.locked_on;
     f.view = s.view;
+
+    // Wing sweep: rate from the tick-to-tick change; WingMoving held for the pulse length.
+    f.has_wing_sweep = s.has_wing_sweep;
+    if (s.has_wing_sweep) {
+        f.wing_sweep = s.wing_sweep;
+        if (prev_wing_ >= 0.0f && !s.paused && have_prev_ && s.vblank == prev_.vblank + 1) {
+            const float d = s.wing_sweep - prev_wing_;
+            f.wing_sweep_rate = d * kTickHz;
+            if (std::fabs(d) > 1e-4f) wing_left_ = pulse_ticks_;
+        }
+        prev_wing_ = s.wing_sweep;
+    } else {
+        prev_wing_ = -1.0f;
+        wing_left_ = 0;
+    }
+    f.wing_moving = wing_left_ > 0;
+    if (!s.paused && wing_left_ > 0) --wing_left_;
 
     // G-load from the change of the world velocity over one tick, plus gravity (y up): the felt
     // (proper) acceleration. Across the flight path = normal load factor. A paused tick, a jump of
@@ -435,6 +463,10 @@ std::string FormatTelemetryJson(const TelemetryFrame& f, const std::string& dcs_
     Append(s, "MissileAlert", f.missile_alert);
     Append(s, "LockedOn", f.locked_on);
     Append(s, "View", f.view);
+    Append(s, "HasWingSweep", f.has_wing_sweep);
+    Append(s, "WingSweep", f.wing_sweep);
+    Append(s, "WingSweepRate", f.wing_sweep_rate);
+    Append(s, "WingMoving", f.wing_moving);
     Append(s, "RumbleSmall", f.rumble_small);
     Append(s, "RumbleLarge", f.rumble_large);
     s.back() = '}';
@@ -496,9 +528,10 @@ std::string FormatSimShakerJson(const TelemetryFrame& f, double model_time, cons
                 mcp += v ? "true" : "false";
             }
             AppendStr(s, "mcpState", mcp.c_str());
-            AppendStr(s, "dcsFlaps", "0");   // AC4 has no flaps, canopy, wing sweep or fold in flight
+            AppendStr(s, "dcsFlaps", "0");   // AC4 has no flaps or canopy value in flight
             AppendStr(s, "dcsCanopy", "0");
-            AppendStr(s, "dcsWings", "0");
+            // LoGetMechInfo().wing.value (Su-33 fold 0..1); here the swing wings' sweep. FC3-lite: 0.
+            AppendStr(s, "dcsWings", profile == SimShakerProfile::Fc3 ? f.wing_sweep : 0.0f, 3);
             std::snprintf(b, sizeof b, "%.0f~%.0f", static_cast<double>(rpm), static_cast<double>(rpm));
             AppendStr(s, "rpm", b);
             break;
