@@ -14,6 +14,17 @@
 
 ---
 
+## This fork: ultrawide, TrackIR and telemetry (experimental)
+
+This branch is based on **0.9.7 beta** and adds three experimental features for testing. No game data is included: you need your own NTSC-U disc, as described below.
+
+- **Telemetry for sim peripherals (SimShaker bass shakers).** After every game tick the port sends player 1's flight state and events as JSON over UDP, by default to `127.0.0.1:20404`. It includes gun fire, missiles, bombs, special weapons, afterburner, stall, G-load, damage and hits, and wing sweep, plus speed, altitude, throttle and attitude. An optional SimShaker for Aviators feed presents each AC4 plane as a DCS aircraft type. Telemetry is experimental and meant for testing.
+  - **Enabling:** the JSON feed is on by default. It is configured with the optional file `%LOCALAPPDATA%\ProjectStonehenge\telemetry.ini` (`key = value` lines), which the port never writes. Missing file means defaults.
+  - **Keys:** `enabled` (1; 0 turns telemetry off), `host` (127.0.0.1), `port` (20404), `pulse_ms` (120), `simshaker` (0; 1 also sends the SimShaker feed), `simshaker_host` (127.255.255.255), `simshaker_port` (29375), `simshaker_exportcore` (1), `simshaker_exportcore_port` (12842), `dcs.<aircraft>` (override the DCS type for one plane, e.g. `dcs.F-14A = F-14B`), `wing_sweep_dcs` (Su-33; the DCS type for the swing-wing F-14A and TND-IDS, `none` uses their normal type).
+  - Details and listener setup: [`docs/port/telemetry.md`](docs/port/telemetry.md). `tools/telemetry_listen.py` and `tools/telemetry_listen.ps1` print the feed.
+- **Ultrawide (Hor+).** Adds view at the sides while keeping the 4:3 vertical field of view. Set it on the in-game GRAPHICS page with the **ULTRAWIDE** row (OFF / 4:3 FOV / 16:9 FOV), or in `settings.json` under `presentation`: `ultrawide` (default on) and `ultrawide_4x3_fov` (default on).
+- **TrackIR head tracking.** Works with TrackIR or opentrack (NPClient). Your head turns the view in the player views while flying. **F1** recentres, **F3** turns head tracking off and on. Settings in `settings.json` under `input`: `trackir` (default on), `trackir_roll` (default off), `trackir_invert_yaw`, `trackir_invert_pitch`.
+
 ## About
 
 **ProjectStonehenge** is a native x86_64 PC port of *Ace Combat 04: Shattered Skies*, based on the North American release (NTSC-U, SLUS-20152).
